@@ -240,7 +240,7 @@ final class SolarCleanApp extends ApplicationAdapter {
             if (game.water() > 0) {
                 game.spray(target.x, target.z, dt);
                 nozzle.set(0.36f, 1.1f, -0.85f).rotate(Vector3.Y, heading).add(player);
-                particles.spray(nozzle, target.x, target.z, game.radius() * 0.8f, 6 + game.level(Upgrade.TOOL) * 5);
+                particles.spray(nozzle, target.x, target.z, game.radius() * 0.8f, 14 + game.level(Upgrade.TOOL) * 6);
                 markSprayed();
             } else {
                 say(texts.t("Tank leer! Lauf zu einem Hydranten (roter Pfosten).",
@@ -315,7 +315,7 @@ final class SolarCleanApp extends ApplicationAdapter {
         int hx = Math.round(player.x / spacing), hz = Math.round(player.z / spacing);
         for (int x = hx - reach; x <= hx + reach; x++) {
             for (int z = hz - reach; z <= hz + reach; z++) {
-                solid(hydrant, model.idt().setToTranslation(x * spacing, 0, z * spacing));
+                solid(hydrant, model.idt().setToTranslation(x * spacing + 1.3f, 0, z * spacing + 0.4f));
             }
         }
         solid(figure, model.idt().setToTranslation(player.x, 0, player.z).rotate(Vector3.Y, heading));

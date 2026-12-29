@@ -100,8 +100,8 @@ final class Meshes {
                 .box(0, 0.45f, 0, 0.45f, 0.9f, 0.45f, red)
                 .box(0, 0.6f, 0, 0.75f, 0.2f, 0.25f, red)
                 .box(0, 1.0f, 0, 0.55f, 0.2f, 0.55f, cap)
-                .box(0, 2.6f, 0, 0.12f, 1.6f, 0.12f, cap) // Mast, damit man ihn von weitem sieht
-                .box(0, 3.5f, 0, 0.6f, 0.35f, 0.1f, cap)
+                .box(0, 1.55f, 0, 0.07f, 0.9f, 0.07f, cap) // Mast, damit man ihn von weitem sieht
+                .box(0, 2.05f, 0, 0.34f, 0.2f, 0.07f, cap)
                 .build();
     }
 

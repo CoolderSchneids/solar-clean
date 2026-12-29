@@ -76,12 +76,16 @@ final class Shaders {
                 vec3 n = normalize(v_normal);
                 vec3 view = normalize(u_eye - v_world);
                 float diff = max(dot(n, SUN), 0.0);
+                // Rasterlinien weich zeichnen und in der Ferne zum Mittelwert ausblenden (kein Flimmern).
+                vec2 grid = v_uv * vec2(6.0, 10.0);
+                vec2 fw = max(fwidth(grid), vec2(0.001));
                 vec3 color;
                 if (v_uv.x < 0.0) {
                     color = vec3(0.55, 0.57, 0.6) * (0.45 + 0.6 * diff); // Gestell und Rahmen
                 } else {
-                    vec2 cell = fract(v_uv * vec2(6.0, 10.0));
-                    float line = max(step(cell.x, 0.05), step(cell.y, 0.05));
+                    vec2 cell = abs(fract(grid - 0.025 + 0.5) - 0.5);
+                    vec2 edge = 1.0 - smoothstep(vec2(0.025), vec2(0.025) + fw, cell);
+                    float line = mix(max(edge.x, edge.y), 0.1, smoothstep(0.2, 0.7, max(fw.x, fw.y)));
                     vec3 glass = mix(vec3(0.02, 0.07, 0.22), vec3(0.55, 0.62, 0.72), line);
                     vec3 r = reflect(-view, n);
                     float fresnel = 0.12 + 0.6 * pow(1.0 - max(dot(n, view), 0.0), 3.0);

@@ -40,7 +40,7 @@ final class Particles implements Disposable {
             float x = tx + MathUtils.cos(angle) * r, z = tz + MathUtils.sin(angle) * r;
             float t = 0.28f + MathUtils.random(0.07f);
             add(from.x, from.y, from.z, (x - from.x) / t, (1.1f - from.y) / t + GRAVITY * t / 2, (z - from.z) / t,
-                    t, 0.025f + MathUtils.random(0.03f));
+                    t, 0.045f + MathUtils.random(0.04f));
         }
     }
 

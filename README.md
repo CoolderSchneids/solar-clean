@@ -14,6 +14,9 @@ Balancing für 24 Stunden fehlen noch.
 3. Das Programm ist nicht signiert. Meldet Windows SmartScreen, hilft
    „Weitere Informationen“ → „Trotzdem ausführen“.
 
+Blockiert der Virenscanner die exe: `SolarClean-ohne-exe.zip` aus demselben Release laden,
+ganz entpacken und `SolarClean starten.bat` ausführen.
+
 Ein installiertes Java ist nicht nötig. Der Spielstand liegt in `%APPDATA%\SolarClean`.
 
 ## Steuerung

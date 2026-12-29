@@ -209,9 +209,9 @@ final class Meshes {
         b.tube(-0.30f, 0.55f, 0, 0.30f, 0.55f, 0, 0.09f, 0.09f, red);
         b.ball(-0.36f, 0.55f, 0, 0.06f, 0.11f, 0.11f, METAL);
         b.ball(0.36f, 0.55f, 0, 0.06f, 0.11f, 0.11f, METAL);
-        b.tube(0, 0.98f, 0, 0, 1.75f, 0, 0.03f, 0.03f, METAL); // Mast, damit man ihn von weitem sieht
-        b.ball(0, 1.95f, 0, 0.14f, 0.19f, 0.14f, cap);
-        b.tube(0, 2.04f, 0, 0, 2.18f, 0, 0.09f, 0.0f, cap);
+        b.tube(0, 0.98f, 0, 0, 1.70f, 0, 0.025f, 0.025f, METAL); // Mast, damit man ihn von weitem sieht
+        b.ball(0, 1.80f, 0, 0.09f, 0.11f, 0.09f, cap);
+        b.tube(0, 1.86f, 0, 0, 1.98f, 0, 0.055f, 0.0f, cap);
         return b.build();
     }
 
@@ -277,9 +277,9 @@ final class Meshes {
     static Mesh ring() {
         Boxes b = new Boxes();
         Color c = new Color(0.6f, 0.9f, 1f, 1);
-        for (int i = 0; i < 40; i++) {
-            float a = (float) (i * Math.PI * 2 / 40);
-            b.box((float) Math.cos(a), 0, (float) Math.sin(a), 0.08f, 0.03f, 0.08f, c);
+        for (int i = 0; i < 72; i++) {
+            float a = (float) (i * Math.PI * 2 / 72);
+            b.box((float) Math.cos(a), 0, (float) Math.sin(a), 0.045f, 0.02f, 0.045f, c);
         }
         return b.build();
     }

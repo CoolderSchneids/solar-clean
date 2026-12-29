@@ -57,7 +57,7 @@ final class SolarCleanApp extends ApplicationAdapter {
     private Hud hud;
     private Mesh body, leg, shadow, tufts, screen, hydrant, pigeon, ground3d, ring;
     private float walkPhase, stride;
-    private float yaw = 0, pitch = 22, distance = 8, heading, time, saveTimer, messageTimer;
+    private float yaw = 0, pitch = 31, distance = 8, heading, time, saveTimer, messageTimer;
     private String message = "";
     private boolean menu, spraying;
     private int quality = 1;
@@ -260,7 +260,7 @@ final class SolarCleanApp extends ApplicationAdapter {
                         "Tank empty! Walk to a hydrant (red post)."), 2);
             }
         }
-        if (Game.nearHydrant(player.x, player.z)) game.refill(dt);
+        if (game.nearHydrant(player.x, player.z)) game.refill(dt);
         game.update(dt);
         park.update(dt);
         messageTimer -= dt;
@@ -285,7 +285,7 @@ final class SolarCleanApp extends ApplicationAdapter {
         camera.position.set(player.x + MathUtils.sinDeg(yaw) * flat, 1.2f + distance * MathUtils.sinDeg(pitch),
                 player.z + MathUtils.cosDeg(yaw) * flat);
         camera.up.set(Vector3.Y);
-        camera.lookAt(player.x, 1.2f, player.z);
+        camera.lookAt(player.x, 1.2f + distance * 0.15f, player.z);
         camera.far = RANGES[quality] + 60;
         camera.update();
     }
@@ -330,8 +330,10 @@ final class SolarCleanApp extends ApplicationAdapter {
         int hx = Math.round(player.x / spacing), hz = Math.round(player.z / spacing);
         for (int x = hx - reach; x <= hx + reach; x++) {
             for (int z = hz - reach; z <= hz + reach; z++) {
-                if (camera.frustum.sphereInFrustum(tmp.set(x * spacing + 1.3f, 1, z * spacing + 0.4f), 1.5f)) {
-                    solid(hydrant, model.idt().setToTranslation(x * spacing + 1.3f, 0, z * spacing + 0.4f));
+                // Am Rand des Wegs, damit er weder Figur noch Ziel verdeckt.
+                float px = game.hydrantX(x * spacing), pz = game.hydrantZ(z * spacing) + 0.75f;
+                if (camera.frustum.sphereInFrustum(tmp.set(px, 1, pz), 1.5f)) {
+                    solid(hydrant, model.idt().setToTranslation(px, 0, pz));
                 }
             }
         }
@@ -431,8 +433,7 @@ final class SolarCleanApp extends ApplicationAdapter {
         }
 
         if (game.water() < game.tankCapacity() * 0.25f) {
-            float s = Game.HYDRANT_SPACING;
-            float dx = Math.round(player.x / s) * s - player.x, dz = Math.round(player.z / s) * s - player.z;
+            float dx = game.hydrantX(player.x) - player.x, dz = game.hydrantZ(player.z) - player.z;
             hud.text(24, height - 130, 1.2f, WATER, texts.t("Nächster Hydrant: ", "Nearest hydrant: ")
                     + Math.round(Math.hypot(dx, dz)) + " m");
         }
@@ -482,7 +483,7 @@ final class SolarCleanApp extends ApplicationAdapter {
             int middle = game.world().stringOf(game.world().nearestDirty(0, 0));
             game.cleanString(middle - 1);
             game.cleanString(middle - columns);
-            pitch = 22;
+            pitch = 31;
         }
         if (frame >= 40 && frame < 75) {
             spraying = true;
@@ -498,7 +499,7 @@ final class SolarCleanApp extends ApplicationAdapter {
         }
         if (frame >= 128 && frame < 148) {
             distance = 5;
-            pitch = 9;
+            pitch = 17;
             yaw = 145;
             walkPhase = 1.1f;
             stride = 1;

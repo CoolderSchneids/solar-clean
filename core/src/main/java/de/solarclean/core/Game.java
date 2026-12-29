@@ -84,10 +84,17 @@ public final class Game {
     private double value() { return Math.pow(1.15, level(Upgrade.TARIFF)); }
     private float waveStrength() { return 0.1f + 0.05f * level(Upgrade.CHAIN); }
 
-    public static boolean nearHydrant(float x, float z) {
-        float hx = Math.round(x / HYDRANT_SPACING) * HYDRANT_SPACING;
-        float hz = Math.round(z / HYDRANT_SPACING) * HYDRANT_SPACING;
-        return Math.hypot(x - hx, z - hz) <= HYDRANT_RADIUS;
+    /** Hydranten stehen im Raster, immer mitten auf einem Weg (nie in einer Panelreihe). */
+    public float hydrantX(float x) {
+        return Math.round(x / HYDRANT_SPACING) * HYDRANT_SPACING;
+    }
+
+    public float hydrantZ(float z) {
+        return world.laneZ(Math.round(z / HYDRANT_SPACING) * HYDRANT_SPACING);
+    }
+
+    public boolean nearHydrant(float x, float z) {
+        return Math.hypot(x - hydrantX(x), z - hydrantZ(z)) <= HYDRANT_RADIUS;
     }
 
     /** Wasserstrahl auf den Zielpunkt. */

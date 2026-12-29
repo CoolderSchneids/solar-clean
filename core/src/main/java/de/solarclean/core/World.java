@@ -103,6 +103,12 @@ public final class World {
         dirtyInString[stringOf(panel)] += isClean ? -1 : 1;
     }
 
+    /** Mitte des Wegs zwischen zwei Panelreihen, der z am nächsten liegt. */
+    public float laneZ(float z) {
+        float first = -rows * ROW_PITCH / 2f + ROW_PITCH / 2f;
+        return first + Math.round((z - first) / ROW_PITCH) * ROW_PITCH;
+    }
+
     /** @return true, wenn ein Kreis mit diesem Radius in ein Panel ragt */
     public boolean blocked(float px, float pz, float radius) {
         float left = columns * STRING_PITCH / 2f, top = rows * ROW_PITCH / 2f;

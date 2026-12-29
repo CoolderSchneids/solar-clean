@@ -16,6 +16,8 @@ final class Shaders {
             const vec3 SUN = normalize(vec3(0.35, 0.55, -0.62));
             const vec3 SUNLIGHT = vec3(1.08, 0.98, 0.84);
             const vec3 HAZE = vec3(0.74, 0.83, 0.93);
+            // Licht für die Panelflächen: steiler von vorn, sonst lägen sie im Gegenlicht.
+            const vec3 FILL = normalize(vec3(0.35, 0.8, 0.45));
             vec3 sky(vec3 d) {
                 float h = clamp(d.y, 0.0, 1.0);
                 vec3 c = mix(HAZE, vec3(0.36, 0.62, 0.94), smoothstep(0.0, 0.18, h));
@@ -125,7 +127,7 @@ final class Shaders {
             void main() {
                 vec3 p = a_position + vec3(i_panel.x, 0.0, i_panel.y);
                 if (u_shadow > 0.5) {
-                    vec3 sun = normalize(vec3(0.35, 0.55, -0.62));
+                    vec3 sun = normalize(vec3(0.35, 0.8, 0.45));
                     p -= sun * ((p.y - 0.02) / sun.y);
                 }
                 v_world = p;
@@ -158,12 +160,14 @@ final class Shaders {
                 if (u_shadow > 0.5) { gl_FragColor = vec4(0.0, 0.02, 0.05, 0.32); return; }
                 vec3 n = normalize(v_normal);
                 vec3 view = normalize(u_eye - v_world);
-                float diff = max(dot(n, SUN), 0.0);
+                float diff = max(dot(n, FILL), 0.0);
                 // Rasterlinien weich zeichnen und in der Ferne zum Mittelwert ausblenden (kein Flimmern).
                 vec2 grid = v_uv * vec2(6.0, 10.0);
                 vec2 fw = max(fwidth(grid), vec2(0.001));
                 vec3 color;
-                if (v_uv.x < 0.0) {
+                if (v_uv.x >= 0.0 && dot(n, view) < 0.0) {
+                    color = vec3(0.30, 0.32, 0.37) * (0.85 + 0.15 * step(0.04, abs(v_uv.x - 0.5))); // Rückseite
+                } else if (v_uv.x < 0.0) {
                     color = vec3(0.66, 0.68, 0.72) * (ambient(n) + SUNLIGHT * diff * 0.6); // Gestell und Rahmen
                 } else {
                     vec2 cell = abs(fract(grid - 0.025 + 0.5) - 0.5);
@@ -177,9 +181,9 @@ final class Shaders {
                     glass += (1.0 - line) * (vec3(0.02, 0.05, 0.09) * v_uv.y + 0.10 * smoothstep(0.5, 0.85, streak));
                     vec3 clean = glass * (0.55 + 0.65 * diff) + sky(r) * fresnel
                             + SUNLIGHT * pow(max(dot(r, SUN), 0.0), 60.0) * 0.9;
-                    vec3 dirtColor = v_type < 0.5 ? vec3(0.62, 0.52, 0.36)    // Staub
-                            : v_type < 1.5 ? vec3(0.78, 0.68, 0.12)           // Pollen
-                            : v_type < 2.5 ? vec3(0.30, 0.19, 0.10)           // Schlamm
+                    vec3 dirtColor = v_type < 0.5 ? vec3(0.82, 0.66, 0.42)    // Staub
+                            : v_type < 1.5 ? vec3(0.95, 0.80, 0.10)           // Pollen
+                            : v_type < 2.5 ? vec3(0.42, 0.25, 0.12)           // Schlamm
                             : vec3(0.82, 0.80, 0.74);                         // Kalk
                     float blot = noise(v_uv * vec2(5.0, 8.0) + v_world.xz * 3.1) * 0.7
                             + noise(v_uv * vec2(17.0, 27.0) + v_world.xz) * 0.3;

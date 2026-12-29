@@ -10,6 +10,13 @@ public final class CoreTests {
     private static int passed;
 
     public static void main(String[] args) {
+        test("hydrants stand on a lane and refill", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            for (float at = -90; at <= 90; at += 45) {
+                check(!g.world().blocked(g.hydrantX(at), g.hydrantZ(at), 0.3f), "free at " + at);
+                check(g.nearHydrant(g.hydrantX(at), g.hydrantZ(at)), "near " + at);
+            }
+        });
         test("panels block walking", () -> {
             World w = World.generate(WorldSize.SMALL, 1);
             float x = w.x(5), row = w.z(5), pz = row - 2f;

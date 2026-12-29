@@ -21,8 +21,8 @@ final class BalanceBot {
             if (g.water() >= g.tankCapacity()) refilling = false;
             float tx, tz, reach;
             if (refilling) {
-                tx = Math.round(x / Game.HYDRANT_SPACING) * Game.HYDRANT_SPACING;
-                tz = Math.round(z / Game.HYDRANT_SPACING) * Game.HYDRANT_SPACING;
+                tx = g.hydrantX(x);
+                tz = g.hydrantZ(z);
                 reach = Game.HYDRANT_RADIUS * 0.9f;
             } else {
                 if (target < 0 || g.world().dirt(target) <= 0) target = g.world().nearestDirty(x, z);

@@ -27,7 +27,7 @@ Modul `game` = libGDX-Darstellung, liest `core` und ruft es pro Frame auf.
 4. [x] `Game` Tauben-Ereignis
 5. [x] `SaveGame.write(Game, OutputStream)` / `SaveGame.read(InputStream)`
 6. [x] `BalanceBot`: spielt 60 min, meldet Meilensteine
-7. [ ] `game`: Welt darstellen (Instancing, Sichtweite), Figur, Kamera, Wasserstrahl (braucht Maven)
-8. [ ] `game`: HUD, Upgrade-Menü, Sprachen, Windows-Paket über GitHub Actions (braucht Maven)
+7. [x] `game`: Welt darstellen (Instancing, Sichtweite), Figur, Kamera, Wasserstrahl
+8. [x] `game`: HUD, Upgrade-Menü, Sprachen, Windows-Paket über GitHub Actions
 
 Jede Task: Test zuerst, fehlschlagen sehen, umsetzen, grün, Commit.

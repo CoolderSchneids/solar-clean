@@ -18,6 +18,8 @@ public final class Game {
         default void panelCleaned(int panel) { }
         default void stringCompleted(int string) { }
         default void pigeonArrived(int string) { }
+        /** Dreck eines Strangs hat sich ohne Sprühen geändert (Welle, Taube). */
+        default void stringChanged(int string) { }
     }
 
     static final class Wave {
@@ -157,6 +159,7 @@ public final class Game {
         for (int n : neighbours) {
             if (n < 0 || n >= world.stringCount() || world.stringClean(n)) continue;
             for (int k = 0; k < World.STRING_LENGTH; k++) clean(n * World.STRING_LENGTH + k, strength);
+            listener.stringChanged(n);
         }
     }
 
@@ -173,6 +176,7 @@ public final class Game {
             }
             pigeonString = string;
             pigeonTime = PIGEON_SECONDS;
+            listener.stringChanged(string);
             listener.pigeonArrived(string);
             return true;
         }
@@ -182,6 +186,7 @@ public final class Game {
     /** Ohne Strafe: Der Strang ist danach wieder sauber, nur der Bonus entfällt. */
     private void removePigeon() {
         for (int k = 0; k < World.STRING_LENGTH; k++) world.setDirt(pigeonString * World.STRING_LENGTH + k, 0);
+        listener.stringChanged(pigeonString);
         pigeonString = -1;
     }
 }

@@ -1,0 +1,60 @@
+name: Build
+on:
+  push:
+    branches: [prototyp-kern, main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Tests und Bau
+        run: |
+          mkdir -p out
+          { ./test.sh && gradle --no-daemon :game:installDist; } > out/build.log 2>&1 || { tail -60 out/build.log; exit 1; }
+      - name: Testbilder
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgl1-mesa-dri > /dev/null
+          xvfb-run -a -s "-screen 0 1280x720x24" timeout 300 game/build/install/game/bin/game --screenshots="$PWD/out" > out/run.log 2>&1 || { cat out/run.log; exit 1; }
+      - name: Ergebnis im Branch ci-output ablegen
+        if: always()
+        run: |
+          cd out
+          git init -q -b ci-output
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Lauf $GITHUB_SHA"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" ci-output
+  windows:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - run: gradle --no-daemon :game:installDist
+      - name: Windows-Paket mit eingebautem Java
+        shell: pwsh
+        run: |
+          jpackage --type app-image --name SolarClean --input game/build/install/game/lib --main-jar game.jar --main-class de.solarclean.game.Launcher --add-modules java.base,java.desktop,java.logging,java.management,jdk.unsupported --dest dist
+          Compress-Archive -Path dist/SolarClean -DestinationPath SolarClean-Windows.zip
+      - name: Unter Releases veröffentlichen
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view prototyp > /dev/null 2>&1 || gh release create prototyp --prerelease --target "$GITHUB_SHA" --title "Solar Clean Prototyp" --notes "ZIP herunterladen, entpacken, SolarClean.exe starten."
+          gh release upload prototyp SolarClean-Windows.zip --clobber

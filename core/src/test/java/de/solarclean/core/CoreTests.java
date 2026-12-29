@@ -157,6 +157,40 @@ public final class CoreTests {
                 }
             }
         });
+        test("wave and pigeon report every changed string", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            java.util.Set<Integer> changed = new java.util.HashSet<>();
+            g.setListener(new Game.Listener() {
+                @Override public void stringChanged(int id) { changed.add(id); }
+            });
+            g.cleanString(0);
+            g.update(1f);
+            check(changed.contains(1), "wave neighbour");
+            changed.clear();
+            check(g.spawnPigeon(), "pigeon");
+            int s = g.pigeonString();
+            check(changed.contains(s), "arrives");
+            changed.clear();
+            g.update(Game.PIGEON_SECONDS + 1);
+            check(changed.contains(s), "leaves");
+        });
+        test("save store: round trip, missing file, broken file is kept as backup", () -> {
+            try {
+                java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("solar");
+                java.nio.file.Path file = dir.resolve("sub/save.dat");
+                SaveStore store = new SaveStore(file);
+                check(store.load() == null && !store.broken(), "missing");
+                Game g = new Game(WorldSize.SMALL, 9);
+                g.addMoney(77);
+                store.save(g);
+                check(store.load().money() == g.money(), "round trip");
+                java.nio.file.Files.writeString(file, "kaputt");
+                check(store.load() == null && store.broken(), "broken");
+                check(java.nio.file.Files.exists(dir.resolve("sub/save.dat.bak")), "backup");
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        });
         test("pacing of the first hour: slow start, then clearly faster", () -> {
             BalanceBot bot = BalanceBot.run(WorldSize.LARGE, 1);
             System.out.println(bot.report());

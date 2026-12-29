@@ -1,0 +1,207 @@
+package de.solarclean.core;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+
+/** Kleine Testsuite ohne Fremdbibliotheken. Start: java ... de.solarclean.core.CoreTests */
+public final class CoreTests {
+    private static int failed;
+    private static int passed;
+
+    public static void main(String[] args) {
+        test("world has exact panel count and strings of 10", () -> {
+            for (WorldSize s : WorldSize.values()) {
+                World w = World.generate(s, 1L);
+                check(w.panelCount() == s.panels, "count " + s);
+                check(w.stringCount() == s.panels / World.STRING_LENGTH, "strings " + s);
+            }
+        });
+        test("world is deterministic per seed", () -> {
+            World a = World.generate(WorldSize.SMALL, 7), b = World.generate(WorldSize.SMALL, 7);
+            World c = World.generate(WorldSize.SMALL, 8);
+            int diff = 0;
+            for (int i = 0; i < a.panelCount(); i++) {
+                check(a.x(i) == b.x(i) && a.dirt(i) == b.dirt(i) && a.type(i) == b.type(i), "same " + i);
+                if (a.dirt(i) != c.dirt(i)) diff++;
+            }
+            check(diff > 0, "other seed differs");
+        });
+        test("dirt is light near start and tough far out", () -> {
+            World w = World.generate(WorldSize.LARGE, 3);
+            float near = 0, far = 0; int nn = 0, nf = 0;
+            for (int i = 0; i < w.panelCount(); i++) {
+                double d = Math.hypot(w.x(i), w.z(i));
+                if (d < 40) { near += w.type(i).hardness; nn++; }
+                if (d > w.halfWidth() * 0.9) { far += w.type(i).hardness; nf++; }
+            }
+            check(near / nn == 1f, "start zone is dust only");
+            check(far / nf > 4f, "outer zone is tough");
+        });
+        test("area query outside park finds nothing", () -> {
+            World w = World.generate(WorldSize.SMALL, 1);
+            int[] n = {0};
+            w.forEachInRadius(1e6f, -1e6f, 5, (i, d) -> n[0]++);
+            check(n[0] == 0, "nothing");
+        });
+        test("spraying cleans a panel, costs water and earns money", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            int p = g.world().nearestDirty(0, 0);
+            float water = g.water();
+            for (int i = 0; i < 600 && g.world().dirt(p) > 0; i++) g.spray(g.world().x(p), g.world().z(p), 1 / 60f);
+            check(g.world().dirt(p) == 0, "clean");
+            check(g.water() < water, "water used");
+            check(g.money() > 0, "earned");
+        });
+        test("first panel takes a few seconds, not instant", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            int p = g.world().nearestDirty(0, 0);
+            float t = 0;
+            while (g.cleanedPanels() == 0 && t < 30) { g.spray(g.world().x(p), g.world().z(p), 1 / 60f); t += 1 / 60f; }
+            check(t > 1f && t < 8f, "seconds=" + t);
+        });
+        test("huge time step never drains below zero", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            g.spray(0, 0, 10_000f);
+            g.update(10_000f);
+            check(g.water() >= 0, "water " + g.water());
+        });
+        test("empty tank cleans nothing, well refills", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            g.spray(-500, -500, 10_000f);
+            check(g.water() == 0, "empty");
+            int p = g.world().nearestDirty(0, 0);
+            float before = g.world().dirt(p);
+            g.spray(g.world().x(p), g.world().z(p), 1f);
+            check(g.world().dirt(p) == before, "dry");
+            g.refill(100f);
+            check(g.water() == g.tankCapacity(), "full");
+        });
+        test("completed string pays bonus once and starts a wave", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            int s = g.world().stringOf(g.world().nearestDirty(0, 0));
+            int[] done = {0};
+            g.setListener(new Game.Listener() {
+                @Override public void stringCompleted(int id) { if (id == s) done[0]++; }
+            });
+            g.cleanString(s);
+            double dirtBefore = g.world().totalDirt();
+            g.cleanString(s);
+            check(done[0] == 1, "once, was " + done[0]);
+            g.update(5f);
+            check(g.world().totalDirt() < dirtBefore, "wave cleaned neighbours");
+        });
+        test("max chain across the whole world ends and pays once per string", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            g.setLevel(Upgrade.CHAIN, 1000);
+            int[] done = {0};
+            g.setListener(new Game.Listener() {
+                @Override public void stringCompleted(int id) { done[0]++; }
+            });
+            g.cleanString(0);
+            for (int i = 0; i < 100_000 && g.pendingWaves() > 0; i++) g.update(1f);
+            check(g.pendingWaves() == 0, "ended");
+            check(done[0] <= g.world().stringCount(), "once each " + done[0]);
+        });
+        test("buying costs money, raises level, price grows", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            check(!g.buy(Upgrade.PRESSURE), "no money");
+            g.addMoney(1e9);
+            double first = g.cost(Upgrade.PRESSURE);
+            float power = g.power();
+            check(g.buy(Upgrade.PRESSURE), "bought");
+            check(g.cost(Upgrade.PRESSURE) > first, "dearer");
+            check(g.power() > power, "stronger");
+        });
+        test("tool upgrades stop at the last tool", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            g.addMoney(1e18);
+            while (g.buy(Upgrade.TOOL)) { }
+            check(g.level(Upgrade.TOOL) == Tool.values().length - 1, "max");
+            check(g.tool() == Tool.PRESSURE_WASHER, "washer");
+        });
+        test("pigeon dirties a clean string for a bonus and leaves without penalty", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            check(!g.spawnPigeon(), "needs a clean string");
+            g.cleanString(0);
+            for (int i = 0; i < 100; i++) g.update(1f);
+            check(g.spawnPigeon(), "spawned");
+            int s = g.pigeonString();
+            check(!g.world().stringClean(s), "dirty");
+            g.update(Game.PIGEON_SECONDS + 1);
+            check(g.pigeonString() == -1 && g.world().stringClean(s), "gone, clean again");
+        });
+        test("save and load round trip keeps state, pigeon included", () -> {
+            Game g = new Game(WorldSize.SMALL, 5);
+            g.addMoney(12345);
+            g.buy(Upgrade.PRESSURE);
+            g.cleanString(3);
+            g.update(5f);
+            g.spawnPigeon();
+            Game h = load(save(g));
+            check(h.money() == g.money(), "money");
+            check(h.level(Upgrade.PRESSURE) == 1, "level");
+            check(h.cleanedPanels() == g.cleanedPanels(), "cleaned");
+            check(h.pigeonString() == g.pigeonString(), "pigeon");
+            check(h.world().totalDirt() == g.world().totalDirt(), "dirt");
+        });
+        test("broken or foreign save file is rejected cleanly", () -> {
+            byte[] good = save(new Game(WorldSize.SMALL, 1));
+            byte[] cut = java.util.Arrays.copyOf(good, good.length / 2);
+            for (byte[] bad : new byte[][] {new byte[0], "hello world".getBytes(), cut}) {
+                try {
+                    load(bad);
+                    check(false, "accepted " + bad.length);
+                } catch (IllegalStateException expected) {
+                    // genau so
+                }
+            }
+        });
+        test("pacing of the first hour: slow start, then clearly faster", () -> {
+            BalanceBot bot = BalanceBot.run(WorldSize.LARGE, 1);
+            System.out.println(bot.report());
+            check(bot.firstBuy > 0 && bot.firstBuy <= 120, "first upgrade " + bot.firstBuy);
+            double can = bot.toolAt[1] / 60, hose = bot.toolAt[2] / 60, washer = bot.toolAt[3] / 60;
+            check(bot.toolAt[1] > 0 && can >= 2 && can <= 10, "watering can " + can);
+            check(bot.toolAt[2] > 0 && hose >= 10 && hose <= 30, "hose " + hose);
+            check(bot.toolAt[3] > 0 && washer >= 30 && washer <= 55, "washer " + washer);
+            int[] c = bot.cleanedEvery10Min;
+            check(c[5] >= 2_000 && c[5] <= 25_000, "after 60 min " + c[5]);
+            check(c[5] - c[4] >= 4 * c[0], "speeds up " + c[0] + " vs " + (c[5] - c[4]));
+        });
+        System.out.println(passed + " passed, " + failed + " failed");
+        if (failed > 0) System.exit(1);
+    }
+
+    private static byte[] save(Game g) {
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            SaveGame.write(g, out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static Game load(byte[] data) {
+        try {
+            return SaveGame.read(new ByteArrayInputStream(data));
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void test(String name, Runnable body) {
+        try {
+            body.run();
+            passed++;
+        } catch (Throwable t) {
+            failed++;
+            System.out.println("FAIL " + name + ": " + t);
+        }
+    }
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+}

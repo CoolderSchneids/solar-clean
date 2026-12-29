@@ -12,6 +12,10 @@ public final class World {
     public static final float STRING_PITCH = STRING_LENGTH * PANEL_PITCH + 2f;
     public static final float ROW_PITCH = 4f;
 
+    /** Grundfläche eines Panels für die Kollision (halbe Breite und halbe Tiefe). */
+    public static final float PANEL_HALF_WIDTH = 0.64f;
+    public static final float PANEL_HALF_DEPTH = 0.86f;
+
     /** Wird für jedes Panel im Umkreis aufgerufen. */
     public interface PanelVisitor {
         void visit(int panel, float distance);
@@ -97,6 +101,44 @@ public final class World {
         if (wasClean == isClean) return;
         cleaned += isClean ? 1 : -1;
         dirtyInString[stringOf(panel)] += isClean ? -1 : 1;
+    }
+
+    /** @return true, wenn ein Kreis mit diesem Radius in ein Panel ragt */
+    public boolean blocked(float px, float pz, float radius) {
+        float left = columns * STRING_PITCH / 2f, top = rows * ROW_PITCH / 2f;
+        int row = Math.round((pz + top) / ROW_PITCH);
+        if (row < 0 || row >= rows || Math.abs(pz - (row * ROW_PITCH - top)) >= PANEL_HALF_DEPTH + radius) {
+            return false;
+        }
+        float length = (STRING_LENGTH - 1) * PANEL_PITCH;
+        int column = (int) Math.floor((px + left + PANEL_HALF_WIDTH + radius) / STRING_PITCH);
+        if (column < 0 || column >= columns || row * columns + column >= stringCount()) return false;
+        float local = px + left - column * STRING_PITCH;
+        return local > -PANEL_HALF_WIDTH - radius && local < length + PANEL_HALF_WIDTH + radius;
+    }
+
+    /**
+     * Bewegt einen Kreis um (dx, dz), ohne in Panels zu geraten. An Reihen gleitet er entlang;
+     * wer knapp neben einer Lücke dagegenläuft, wird in die Lücke geschoben.
+     * @return neue Position als {x, z}
+     */
+    public float[] walk(float px, float pz, float dx, float dz, float radius) {
+        if (blocked(px, pz, radius)) return new float[] {px + dx, pz + dz}; // nie festklemmen
+        float x = blocked(px + dx, pz, radius) ? px : px + dx;
+        float z = pz;
+        if (!blocked(x, pz + dz, radius)) {
+            z = pz + dz;
+        } else if (Math.abs(dx) < Math.abs(dz) * 0.3f) {
+            float left = columns * STRING_PITCH / 2f;
+            float gap = (STRING_LENGTH - 1) * PANEL_PITCH + STRING_PITCH / 2f - (STRING_LENGTH - 1) * PANEL_PITCH / 2f;
+            float centre = Math.round((x + left - gap) / STRING_PITCH) * STRING_PITCH + gap - left;
+            float off = centre - x;
+            if (Math.abs(off) < 1.5f) {
+                float step = Math.signum(off) * Math.min(Math.abs(off), Math.abs(dz));
+                if (!blocked(x + step, pz, radius)) x += step;
+            }
+        }
+        return new float[] {x, z};
     }
 
     public void forEachInRadius(float px, float pz, float radius, PanelVisitor visitor) {

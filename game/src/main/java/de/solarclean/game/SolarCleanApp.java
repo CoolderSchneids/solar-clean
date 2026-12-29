@@ -37,6 +37,8 @@ final class SolarCleanApp extends ApplicationAdapter {
     private static final Color GOLD = new Color(1f, 0.85f, 0.35f, 1f);
     private static final Color WATER = new Color(0.25f, 0.65f, 1f, 1f);
 
+    private static final float PLAYER_RADIUS = 0.3f;
+
     private final String screenshots;
     private final Texts texts = new Texts();
     private final Plane ground = new Plane(new Vector3(0, 1, 0), 0);
@@ -49,12 +51,13 @@ final class SolarCleanApp extends ApplicationAdapter {
     private Game game;
     private SaveStore store;
     private PerspectiveCamera camera;
-    private ShaderProgram solid;
+    private ShaderProgram solid, sky;
     private ParkRenderer park;
     private Particles particles;
     private Hud hud;
-    private Mesh figure, hydrant, pigeon, ground3d, ring;
-    private float yaw = 0, pitch = 32, distance = 9, heading, time, saveTimer, messageTimer;
+    private Mesh body, leg, shadow, tufts, screen, hydrant, pigeon, ground3d, ring;
+    private float walkPhase, stride;
+    private float yaw = 0, pitch = 22, distance = 8, heading, time, saveTimer, messageTimer;
     private String message = "";
     private boolean menu, spraying;
     private int quality = 1;
@@ -70,7 +73,12 @@ final class SolarCleanApp extends ApplicationAdapter {
         solid = Shaders.solid();
         particles = new Particles();
         hud = new Hud();
-        figure = Meshes.figure();
+        sky = Shaders.sky();
+        body = Meshes.body();
+        leg = Meshes.leg();
+        shadow = Meshes.shadow();
+        tufts = Meshes.tufts();
+        screen = Meshes.screen();
         hydrant = Meshes.hydrant();
         pigeon = Meshes.pigeon();
         ground3d = Meshes.ground(900);
@@ -108,7 +116,7 @@ final class SolarCleanApp extends ApplicationAdapter {
             public boolean touchDragged(int x, int y, int pointer) {
                 if (Gdx.input.isButtonPressed(Buttons.RIGHT) && !menu) {
                     yaw -= (x - lastX) * 0.3f;
-                    pitch = MathUtils.clamp(pitch + (y - lastY) * 0.25f, 12, 75);
+                    pitch = MathUtils.clamp(pitch + (y - lastY) * 0.25f, 4, 75);
                 }
                 lastX = x;
                 lastY = y;
@@ -224,10 +232,15 @@ final class SolarCleanApp extends ApplicationAdapter {
         time += dt;
         float forward = (pressed(Keys.W, Keys.UP) ? 1 : 0) - (pressed(Keys.S, Keys.DOWN) ? 1 : 0);
         float side = (pressed(Keys.D, Keys.RIGHT) ? 1 : 0) - (pressed(Keys.A, Keys.LEFT) ? 1 : 0);
-        if (forward != 0 || side != 0) {
+        boolean walking = forward != 0 || side != 0;
+        stride += ((walking ? 1 : 0) - stride) * Math.min(1, dt * 10);
+        if (walking) {
             float sin = MathUtils.sinDeg(yaw), cos = MathUtils.cosDeg(yaw);
             tmp.set(-sin * forward + cos * side, 0, -cos * forward - sin * side).nor().scl(game.speed() * dt);
-            player.add(tmp);
+            float[] next = game.world().walk(player.x, player.z, tmp.x, tmp.z, PLAYER_RADIUS);
+            player.x = next[0];
+            player.z = next[1];
+            walkPhase += dt * game.speed() * 2.4f;
             float limit = game.world().halfWidth() + 15;
             player.x = MathUtils.clamp(player.x, -limit, limit);
             player.z = MathUtils.clamp(player.z, -limit, limit);
@@ -301,6 +314,7 @@ final class SolarCleanApp extends ApplicationAdapter {
         Gdx.gl.glEnable(GL20.GL_DEPTH_TEST);
         Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
 
+        drawSky(range);
         solid.bind();
         solid.setUniformMatrix("u_viewProj", camera.combined);
         solid.setUniformf("u_eye", camera.position);
@@ -309,17 +323,20 @@ final class SolarCleanApp extends ApplicationAdapter {
         solid.setUniformf("u_rowZ", game.world().z(0));
         solid(ground3d, model.idt().setToTranslation(player.x, 0, player.z));
         solid.setUniformf("u_ground", 0);
+        if (quality > 0) drawTufts();
 
         float spacing = Game.HYDRANT_SPACING;
         int reach = (int) (Math.min(range, 140) / spacing) + 1;
         int hx = Math.round(player.x / spacing), hz = Math.round(player.z / spacing);
         for (int x = hx - reach; x <= hx + reach; x++) {
             for (int z = hz - reach; z <= hz + reach; z++) {
-                solid(hydrant, model.idt().setToTranslation(x * spacing + 1.3f, 0, z * spacing + 0.4f));
+                if (camera.frustum.sphereInFrustum(tmp.set(x * spacing + 1.3f, 1, z * spacing + 0.4f), 1.5f)) {
+                    solid(hydrant, model.idt().setToTranslation(x * spacing + 1.3f, 0, z * spacing + 0.4f));
+                }
             }
         }
-        solid(figure, model.idt().setToTranslation(player.x, 0, player.z).rotate(Vector3.Y, heading));
-        solid(ring, model.idt().setToTranslation(target.x, 1.6f, target.z).scale(game.radius(), 1, game.radius()));
+        drawFigure();
+        solid(ring, model.idt().setToTranslation(target.x, 1.7f, target.z).scale(game.radius(), 1, game.radius()));
         int s = game.pigeonString();
         if (s >= 0) {
             int panel = s * World.STRING_LENGTH + World.STRING_LENGTH / 2;
@@ -336,6 +353,45 @@ final class SolarCleanApp extends ApplicationAdapter {
         if (menu) drawMenu(width, height);
         else drawHud(width, height);
         hud.draw(width, height);
+    }
+
+    private void drawSky(float range) {
+        Gdx.gl.glDisable(GL20.GL_DEPTH_TEST);
+        sky.bind();
+        sky.setUniformMatrix("u_inverse", camera.invProjectionView);
+        sky.setUniformf("u_eye", camera.position);
+        sky.setUniformf("u_time", time);
+        screen.render(sky, GL20.GL_TRIANGLES);
+        Gdx.gl.glEnable(GL20.GL_DEPTH_TEST);
+    }
+
+    /** Wiesenstücke rund um die Figur, am Reihenraster ausgerichtet. */
+    private void drawTufts() {
+        float row = game.world().z(0);
+        int reach = quality + 1;
+        int cx = MathUtils.floor(player.x / 16), cz = MathUtils.floor((player.z - row) / 16);
+        for (int x = cx - reach; x <= cx + reach; x++) {
+            for (int z = cz - reach; z <= cz + reach; z++) {
+                if (camera.frustum.sphereInFrustum(tmp.set(x * 16 + 8, 0, row + z * 16 + 8), 12)) {
+                    solid(tufts, model.idt().setToTranslation(x * 16, 0, row + z * 16));
+                }
+            }
+        }
+    }
+
+    private void drawFigure() {
+        Gdx.gl.glEnable(GL20.GL_BLEND);
+        Gdx.gl.glDepthMask(false);
+        solid(shadow, model.idt().setToTranslation(player.x, 0, player.z));
+        Gdx.gl.glDepthMask(true);
+        Gdx.gl.glDisable(GL20.GL_BLEND);
+        float swing = MathUtils.sin(walkPhase) * 34 * stride;
+        float bob = Math.abs(MathUtils.cos(walkPhase)) * 0.06f * stride + MathUtils.sin(time * 2) * 0.008f;
+        for (int side = -1; side <= 1; side += 2) {
+            solid(leg, model.idt().setToTranslation(player.x, 0, player.z).rotate(Vector3.Y, heading)
+                    .translate(side * 0.13f, 0.86f + bob * 0.5f, 0).rotate(Vector3.X, swing * side));
+        }
+        solid(body, model.idt().setToTranslation(player.x, bob, player.z).rotate(Vector3.Y, heading));
     }
 
     private void solid(Mesh mesh, Matrix4 transform) {
@@ -426,7 +482,7 @@ final class SolarCleanApp extends ApplicationAdapter {
             int middle = game.world().stringOf(game.world().nearestDirty(0, 0));
             game.cleanString(middle - 1);
             game.cleanString(middle - columns);
-            pitch = 30;
+            pitch = 22;
         }
         if (frame >= 40 && frame < 75) {
             spraying = true;
@@ -440,12 +496,19 @@ final class SolarCleanApp extends ApplicationAdapter {
             distance = 45;
             pitch = 38;
         }
-        if (frame == 130) menu = true;
+        if (frame >= 128 && frame < 148) {
+            distance = 5;
+            pitch = 9;
+            yaw = 145;
+            walkPhase = 1.1f;
+            stride = 1;
+        }
+        if (frame == 150) menu = true;
     }
 
     private void capture() {
         String name = frame == 25 ? "1-start" : frame == 70 ? "2-spritzen" : frame == 125 ? "3-weitblick"
-                : frame == 135 ? "4-menue" : null;
+                : frame == 145 ? "5-figur" : frame == 155 ? "4-menue" : null;
         if (name != null) {
             Pixmap image = Pixmap.createFromFrameBuffer(0, 0, Gdx.graphics.getBackBufferWidth(),
                     Gdx.graphics.getBackBufferHeight());
@@ -453,7 +516,7 @@ final class SolarCleanApp extends ApplicationAdapter {
                     image, 6, true);
             image.dispose();
         }
-        if (frame >= 140) Gdx.app.exit();
+        if (frame >= 160) Gdx.app.exit();
     }
 
     @Override
@@ -468,7 +531,12 @@ final class SolarCleanApp extends ApplicationAdapter {
         particles.dispose();
         hud.dispose();
         solid.dispose();
-        figure.dispose();
+        sky.dispose();
+        body.dispose();
+        leg.dispose();
+        shadow.dispose();
+        tufts.dispose();
+        screen.dispose();
         hydrant.dispose();
         pigeon.dispose();
         ground3d.dispose();

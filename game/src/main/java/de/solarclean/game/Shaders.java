@@ -13,16 +13,99 @@ final class Shaders {
 
     private static final String LIGHT = """
             uniform vec3 u_eye;
-            const vec3 SUN = normalize(vec3(0.35, 0.8, 0.5));
-            const vec3 SKY = vec3(0.62, 0.76, 0.92);
+            const vec3 SUN = normalize(vec3(0.35, 0.55, -0.62));
+            const vec3 SUNLIGHT = vec3(1.08, 0.98, 0.84);
+            const vec3 HAZE = vec3(0.74, 0.83, 0.93);
             vec3 sky(vec3 d) {
                 float h = clamp(d.y, 0.0, 1.0);
-                vec3 c = mix(SKY, vec3(0.22, 0.45, 0.82), pow(h, 0.6));
-                return c + vec3(1.0, 0.9, 0.65) * pow(max(dot(d, SUN), 0.0), 120.0);
+                vec3 c = mix(HAZE, vec3(0.36, 0.62, 0.94), smoothstep(0.0, 0.18, h));
+                c = mix(c, vec3(0.13, 0.33, 0.72), smoothstep(0.15, 0.9, h));
+                float s = max(dot(d, SUN), 0.0);
+                return c + vec3(1.0, 0.82, 0.52) * (pow(s, 6.0) * 0.22 + pow(s, 80.0) * 0.45)
+                        + vec3(1.0, 0.95, 0.82) * smoothstep(0.9993, 0.9996, s);
+            }
+            vec3 ambient(vec3 n) {
+                return mix(vec3(0.34, 0.30, 0.22), vec3(0.46, 0.55, 0.74), n.y * 0.5 + 0.5);
             }
             vec3 fog(vec3 color, vec3 world, float range) {
                 float d = length(world - u_eye) / range;
-                return mix(color, SKY, smoothstep(0.55, 1.0, d));
+                return mix(color, HAZE, smoothstep(0.45, 1.0, d));
+            }
+            """;
+
+    private static final String SKY_VERTEX = """
+            attribute vec3 a_position;
+            uniform mat4 u_inverse;
+            uniform vec3 u_eye;
+            varying vec3 v_ray;
+            void main() {
+                vec4 far = u_inverse * vec4(a_position.xy, 1.0, 1.0);
+                v_ray = far.xyz / far.w - u_eye;
+                gl_Position = vec4(a_position.xy, 0.0, 1.0);
+            }
+            """;
+
+    /** Himmel mit ziehenden Wolken, Bergketten und Windrädern am Horizont. */
+    private static final String SKY_FRAGMENT = """
+            varying vec3 v_ray;
+            uniform float u_time;
+            float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+            float noise(vec2 p) {
+                vec2 i = floor(p), f = fract(p);
+                f = f * f * (3.0 - 2.0 * f);
+                return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+            }
+            float fbm(vec2 p) {
+                float v = 0.0, a = 0.5;
+                for (int k = 0; k < 5; k++) { v += a * noise(p); p = p * 2.03 + 11.3; a *= 0.5; }
+                return v;
+            }
+            float segment(vec2 p, vec2 a, vec2 b) {
+                vec2 pa = p - a, ba = b - a;
+                return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+            }
+            float ridge(float angle, float scale, float seed) {
+                // Auf dem Kreis abgetastet, damit es keine Naht gibt.
+                vec2 p = vec2(cos(angle), sin(angle)) * scale + seed;
+                return fbm(p);
+            }
+            void main() {
+                vec3 d = normalize(v_ray);
+                vec3 color = sky(d);
+                if (d.y > 0.0) {
+                    vec2 uv = d.xz / (d.y + 0.12) * 1.4 + vec2(u_time * 0.012, u_time * 0.005);
+                    float n = fbm(uv);
+                    float cloud = smoothstep(0.48, 0.74, n);
+                    float lit = clamp((n - fbm(uv + SUN.xz * 0.18)) * 3.0 + 0.6, 0.0, 1.0);
+                    vec3 white = mix(vec3(0.70, 0.76, 0.88), vec3(1.05, 1.02, 0.97), lit);
+                    color = mix(color, white, cloud * smoothstep(0.0, 0.16, d.y) * 0.95);
+                }
+                float angle = atan(d.z, d.x);
+                float farH = 0.012 + ridge(angle, 3.0, 4.0) * 0.085;
+                if (d.y < farH) color = mix(HAZE, vec3(0.42, 0.55, 0.74), smoothstep(-0.01, 0.03, d.y));
+                // Windräder vor der hinteren Bergkette
+                float sector = floor(angle * 3.0);
+                if (hash(vec2(sector, 7.0)) > 0.35) {
+                    float centre = (sector + 0.5) / 3.0;
+                    float size = 0.030 + 0.022 * hash(vec2(sector, 3.0));
+                    vec2 p = vec2(atan(sin(angle - centre), cos(angle - centre)), d.y);
+                    vec2 hub = vec2(0.0, 0.025 + size * 1.5);
+                    float dist = segment(p, vec2(0.0, 0.0), hub) - 0.0012;
+                    for (int k = 0; k < 3; k++) {
+                        float a = u_time * 0.7 + sector * 1.7 + float(k) * 2.0944;
+                        dist = min(dist, segment(p, hub, hub + vec2(cos(a), sin(a)) * size)
+                                - 0.0016 * (1.0 - length(p - hub) / size * 0.8));
+                    }
+                    color = mix(color, vec3(0.93, 0.95, 0.98), 1.0 - smoothstep(0.0, fwidth(d.y) * 1.2, dist));
+                }
+                float nearH = -0.004 + ridge(angle, 6.0, 9.0) * 0.045;
+                if (d.y < nearH) {
+                    float trees = noise(vec2(angle * 160.0, d.y * 400.0));
+                    vec3 hill = vec3(0.30, 0.45, 0.36) * (0.85 + 0.3 * trees);
+                    color = mix(HAZE, hill, smoothstep(-0.012, 0.012, d.y) * 0.8);
+                }
+                if (d.y < -0.012) color = HAZE;
+                gl_FragColor = vec4(color, 1.0);
             }
             """;
 
@@ -42,7 +125,7 @@ final class Shaders {
             void main() {
                 vec3 p = a_position + vec3(i_panel.x, 0.0, i_panel.y);
                 if (u_shadow > 0.5) {
-                    vec3 sun = normalize(vec3(0.35, 0.8, 0.5));
+                    vec3 sun = normalize(vec3(0.35, 0.55, -0.62));
                     p -= sun * ((p.y - 0.02) / sun.y);
                 }
                 v_world = p;
@@ -81,16 +164,19 @@ final class Shaders {
                 vec2 fw = max(fwidth(grid), vec2(0.001));
                 vec3 color;
                 if (v_uv.x < 0.0) {
-                    color = vec3(0.55, 0.57, 0.6) * (0.45 + 0.6 * diff); // Gestell und Rahmen
+                    color = vec3(0.66, 0.68, 0.72) * (ambient(n) + SUNLIGHT * diff * 0.6); // Gestell und Rahmen
                 } else {
                     vec2 cell = abs(fract(grid - 0.025 + 0.5) - 0.5);
                     vec2 edge = 1.0 - smoothstep(vec2(0.025), vec2(0.025) + fw, cell);
                     float line = mix(max(edge.x, edge.y), 0.1, smoothstep(0.2, 0.7, max(fw.x, fw.y)));
                     vec3 glass = mix(vec3(0.02, 0.07, 0.22), vec3(0.55, 0.62, 0.72), line);
                     vec3 r = reflect(-view, n);
-                    float fresnel = 0.12 + 0.6 * pow(1.0 - max(dot(n, view), 0.0), 3.0);
-                    vec3 clean = glass * (0.5 + 0.7 * diff) + sky(r) * fresnel
-                            + vec3(1.0, 0.95, 0.8) * pow(max(dot(r, SUN), 0.0), 40.0) * 0.8;
+                    float fresnel = 0.16 + 0.6 * pow(1.0 - max(dot(n, view), 0.0), 3.0);
+                    // Weiche Wolkenschlieren und ein leichter Blauverlauf im Glas.
+                    float streak = noise(r.xz / (abs(r.y) + 0.25) * 3.0 + v_world.xz * 0.05);
+                    glass += (1.0 - line) * (vec3(0.02, 0.05, 0.09) * v_uv.y + 0.10 * smoothstep(0.5, 0.85, streak));
+                    vec3 clean = glass * (0.55 + 0.65 * diff) + sky(r) * fresnel
+                            + SUNLIGHT * pow(max(dot(r, SUN), 0.0), 60.0) * 0.9;
                     vec3 dirtColor = v_type < 0.5 ? vec3(0.62, 0.52, 0.36)    // Staub
                             : v_type < 1.5 ? vec3(0.78, 0.68, 0.12)           // Pollen
                             : v_type < 2.5 ? vec3(0.30, 0.19, 0.10)           // Schlamm
@@ -99,7 +185,9 @@ final class Shaders {
                             + noise(v_uv * vec2(17.0, 27.0) + v_world.xz) * 0.3;
                     // Je weniger Dreck, desto kleiner die Flecken.
                     float cover = v_dirt <= 0.0 ? 0.0 : smoothstep(1.0 - v_dirt * 1.25 - 0.06, 1.0 - v_dirt * 1.25 + 0.14, blot);
-                    color = mix(clean, dirtColor * (0.45 + 0.65 * diff), cover * 0.96);
+                    float grain = noise(v_uv * vec2(70.0, 110.0) + v_world.xz * 7.0);
+                    dirtColor *= 0.8 + 0.28 * blot + 0.18 * grain;
+                    color = mix(clean, dirtColor * (ambient(n) * 0.8 + SUNLIGHT * diff * 0.55), cover * 0.95);
                     float sweep = fract((v_world.x + v_world.z) * 0.03 - u_time * 0.25);
                     if (v_dirt <= 0.0) color += vec3(0.5, 0.65, 0.8) * smoothstep(0.985, 1.0, sweep);
                 }
@@ -141,14 +229,24 @@ final class Shaders {
             }
             void main() {
                 vec3 color = v_color.rgb;
+                vec3 n = normalize(v_normal);
                 if (u_ground > 0.5) {
-                    float big = noise(v_world.xz * 0.06), fine = noise(v_world.xz * 2.3);
-                    color = mix(vec3(0.21, 0.34, 0.11), vec3(0.38, 0.45, 0.17), big) * (0.82 + 0.32 * fine);
-                    float path = step(abs(mod(v_world.z - u_rowZ, 4.0) - 2.0), 0.55);
-                    color = mix(color, vec3(0.50, 0.43, 0.31) * (0.85 + 0.25 * fine), path * 0.55);
+                    float big = noise(v_world.xz * 0.05), mid = noise(v_world.xz * 0.45), fine = noise(v_world.xz * 4.0);
+                    color = mix(vec3(0.24, 0.43, 0.10), vec3(0.47, 0.60, 0.17), big);
+                    color *= 0.86 + 0.18 * mid + 0.14 * fine;
+                    float off = abs(mod(v_world.z - u_rowZ, 4.0) - 2.0) + (noise(v_world.xz * 1.7) - 0.5) * 0.35;
+                    float path = 1.0 - smoothstep(0.38, 0.62, off);
+                    vec3 earth = vec3(0.66, 0.54, 0.36) * (0.82 + 0.24 * fine + 0.12 * mid);
+                    color = mix(color, earth, path * 0.8);
                 }
-                float diff = max(dot(normalize(v_normal), SUN), 0.0);
-                gl_FragColor = vec4(fog(color * (0.5 + 0.65 * diff), v_world, u_range), v_color.a);
+                float diff = max(dot(n, SUN), 0.0);
+                vec3 lit = color * (ambient(n) + SUNLIGHT * diff * 0.62);
+                if (u_ground < 0.5) {
+                    // Zartes Gegenlicht am Rand, damit sich Figuren vom Hintergrund abheben.
+                    float rim = pow(1.0 - max(dot(n, normalize(u_eye - v_world)), 0.0), 3.0);
+                    lit += vec3(0.20, 0.24, 0.30) * rim * step(0.99, v_color.a);
+                }
+                gl_FragColor = vec4(fog(lit, v_world, u_range), v_color.a);
             }
             """;
 
@@ -162,9 +260,10 @@ final class Shaders {
             """;
 
     private static final String DROP_FRAGMENT = """
-            void main() { gl_FragColor = vec4(0.72, 0.87, 1.0, 0.75); }
+            void main() { gl_FragColor = vec4(0.76, 0.91, 1.0, 0.8); }
             """;
 
+    static ShaderProgram sky() { return compile(SKY_VERTEX, LIGHT + SKY_FRAGMENT); }
     static ShaderProgram panel() { return compile(PANEL_VERTEX, LIGHT + PANEL_FRAGMENT); }
     static ShaderProgram solid() { return compile(SOLID_VERTEX, LIGHT + SOLID_FRAGMENT); }
     static ShaderProgram drop() { return compile(DROP_VERTEX, DROP_FRAGMENT); }

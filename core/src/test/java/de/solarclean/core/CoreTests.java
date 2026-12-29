@@ -10,6 +10,32 @@ public final class CoreTests {
     private static int passed;
 
     public static void main(String[] args) {
+        test("panels block walking", () -> {
+            World w = World.generate(WorldSize.SMALL, 1);
+            float x = w.x(5), row = w.z(5), pz = row - 2f;
+            for (int i = 0; i < 200; i++) pz = w.walk(x, pz, 0, 0.1f, 0.3f)[1];
+            check(pz < row - World.PANEL_HALF_DEPTH, "stopped in front, z=" + (pz - row));
+            check(!w.blocked(x, pz, 0.3f) && w.blocked(x, row, 0.3f), "blocked state");
+        });
+        test("gaps between strings are walkable", () -> {
+            World w = World.generate(WorldSize.SMALL, 1);
+            float gap = (w.x(9) + w.x(10)) / 2, row = w.z(5), pz = row - 2f;
+            for (int i = 0; i < 40; i++) pz = w.walk(gap, pz, 0, 0.1f, 0.3f)[1];
+            check(pz > row + 1.5f, "walked through, z=" + (pz - row));
+        });
+        test("walking slides along a row and into a near gap", () -> {
+            World w = World.generate(WorldSize.SMALL, 1);
+            float row = w.z(5), front = row - World.PANEL_HALF_DEPTH - 0.31f;
+            float[] p = w.walk(w.x(5), front, 0.2f, 0.2f, 0.3f);
+            check(p[0] > w.x(5) + 0.1f && p[1] == front, "slides");
+            float gap = (w.x(9) + w.x(10)) / 2, px = gap - 1f, pz = front;
+            for (int i = 0; i < 60; i++) {
+                float[] n = w.walk(px, pz, 0, 0.1f, 0.3f);
+                px = n[0];
+                pz = n[1];
+            }
+            check(pz > row + 1f, "guided through the gap, z=" + (pz - row));
+        });
         test("world has exact panel count and strings of 10", () -> {
             for (WorldSize s : WorldSize.values()) {
                 World w = World.generate(s, 1L);

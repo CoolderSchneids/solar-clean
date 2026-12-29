@@ -1,6 +1,9 @@
 package de.solarclean.core;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Random;
 
 /** Spielzustand und Regeln. Die Darstellung ruft spray/refill/update pro Frame auf. */
@@ -12,6 +15,8 @@ public final class Game {
     private static final float WAVE_DELAY = 0.4f;
     private static final double PASSIVE_PER_PANEL = 0.001;
     private static final double PIGEON_REWARD = 5;
+    private static final float DRONE_SPEED = 9f;
+    private static final float DRONE_POWER = 0.4f;
 
     /** Ereignisse für Effekte und Sounds. */
     public interface Listener {
@@ -32,6 +37,19 @@ public final class Game {
         }
     }
 
+    /** Selbstständige Putzdrohne: fliegt zum nächsten schmutzigen Strang und reinigt Panel für Panel. */
+    public static final class Drone {
+        float x, z, wait;
+        int string = -1;
+        boolean spraying;
+
+        public float x() { return x; }
+        public float z() { return z; }
+        public boolean spraying() { return spraying; }
+        public int string() { return string; }
+    }
+
+    private final List<Drone> drones = new ArrayList<>();
     private final World world;
     private final int[] levels = new int[Upgrade.values().length];
     final boolean[] bonusPaid;
@@ -59,6 +77,8 @@ public final class Game {
     public int pigeonString() { return pigeonString; }
     public void setListener(Listener l) { listener = l; }
     public void addMoney(double amount) { money += amount; }
+
+    public List<Drone> drones() { return Collections.unmodifiableList(drones); }
 
     public int level(Upgrade u) { return levels[u.ordinal()]; }
 
@@ -145,6 +165,8 @@ public final class Game {
             if (wave.delay > 0) waves.add(wave);
             else applyWave(wave.string);
         }
+        while (drones.size() < level(Upgrade.DRONE)) drones.add(new Drone());
+        for (Drone d : drones) fly(d, dt);
         if (pigeonString >= 0) {
             pigeonTime -= dt;
             if (pigeonTime <= 0) removePigeon();
@@ -152,6 +174,68 @@ public final class Game {
             pigeonCooldown -= dt;
             if (pigeonCooldown <= 0) spawnPigeon();
         }
+    }
+
+    private void fly(Drone d, float dt) {
+        d.spraying = false;
+        if (d.string >= 0 && world.stringClean(d.string)) d.string = -1;
+        if (d.string < 0) {
+            d.wait -= dt;
+            if (d.wait > 0) return;
+            d.string = findString(d.x, d.z);
+            if (d.string < 0) {
+                d.wait = 1f;
+                return;
+            }
+        }
+        int panel = d.string * World.STRING_LENGTH;
+        while (world.dirt(panel) <= 0) panel++;
+        float dx = world.x(panel) - d.x, dz = world.z(panel) - d.z;
+        float distance = (float) Math.hypot(dx, dz), step = DRONE_SPEED * dt;
+        if (distance > step) {
+            d.x += dx / distance * step;
+            d.z += dz / distance * step;
+            return;
+        }
+        d.x = world.x(panel);
+        d.z = world.z(panel);
+        d.spraying = true;
+        int string = d.string;
+        clean(panel, power() * DRONE_POWER * dt);
+        listener.stringChanged(string);
+    }
+
+    /** Nächster schmutzige Strang, den noch keine andere Drohne anfliegt, oder -1. */
+    private int findString(float x, float z) {
+        int columns = world.columns(), rows = (world.stringCount() + columns - 1) / columns;
+        int c0 = Math.max(0, Math.min(columns - 1,
+                Math.round((x + columns * World.STRING_PITCH / 2f) / World.STRING_PITCH - 0.4f)));
+        int r0 = Math.max(0, Math.min(rows - 1, Math.round((z + rows * World.ROW_PITCH / 2f) / World.ROW_PITCH)));
+        // In wachsenden Kästen suchen; Reihen liegen dichter als Spalten.
+        for (int ring = 0; ring <= Math.max(columns, rows); ring++) {
+            int best = -1;
+            float bestDistance = Float.MAX_VALUE;
+            for (int r = Math.max(0, r0 - ring * 3); r <= Math.min(rows - 1, r0 + ring * 3); r++) {
+                for (int c = Math.max(0, c0 - ring); c <= Math.min(columns - 1, c0 + ring); c++) {
+                    if (ring > 0 && Math.abs(r - r0) <= (ring - 1) * 3 && Math.abs(c - c0) < ring) continue;
+                    int string = r * columns + c;
+                    if (string >= world.stringCount() || world.stringClean(string) || claimed(string)) continue;
+                    int first = string * World.STRING_LENGTH;
+                    float distance = (float) Math.hypot(world.x(first) - x, world.z(first) - z);
+                    if (distance < bestDistance) {
+                        bestDistance = distance;
+                        best = string;
+                    }
+                }
+            }
+            if (best >= 0) return best;
+        }
+        return -1;
+    }
+
+    private boolean claimed(int string) {
+        for (Drone d : drones) if (d.string == string) return true;
+        return false;
     }
 
     private void applyWave(int string) {

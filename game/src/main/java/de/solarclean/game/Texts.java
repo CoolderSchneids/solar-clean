@@ -21,6 +21,7 @@ final class Texts {
             case BOOTS -> t("Schnelle Stiefel", "Fast boots");
             case CHAIN -> t("Stärkere Kette", "Stronger chain");
             case TARIFF -> t("Stromtarif", "Power tariff");
+            case DRONE -> t("Putzdrohne", "Cleaning drone");
         };
     }
 

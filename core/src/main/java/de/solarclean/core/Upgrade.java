@@ -8,7 +8,8 @@ public enum Upgrade {
     TANK(20, 1.6, 25),
     BOOTS(30, 1.8, 15),
     CHAIN(120, 1.9, 20),
-    TARIFF(60, 1.65, 40);
+    TARIFF(60, 1.65, 40),
+    DRONE(4000, 2.0, 30);
 
     public final double base, growth;
     public final int maxLevel;

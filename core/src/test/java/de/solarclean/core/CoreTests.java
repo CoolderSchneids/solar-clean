@@ -17,6 +17,17 @@ public final class CoreTests {
                 check(g.nearHydrant(g.hydrantX(at), g.hydrantZ(at)), "near " + at);
             }
         });
+        test("drones clean on their own", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            g.update(1f);
+            check(g.drones().isEmpty() && g.cleanedPanels() == 0, "no drone without upgrade");
+            g.addMoney(1e6);
+            check(g.buy(Upgrade.DRONE) && g.buy(Upgrade.DRONE), "bought");
+            for (int i = 0; i < 1800; i++) g.update(1 / 30f);
+            check(g.drones().size() == 2, "two drones");
+            check(g.cleanedPanels() >= 10, "cleaned " + g.cleanedPanels());
+            check(g.drones().get(0).string() != g.drones().get(1).string(), "different strings");
+        });
         test("panels block walking", () -> {
             World w = World.generate(WorldSize.SMALL, 1);
             float x = w.x(5), row = w.z(5), pz = row - 2f;

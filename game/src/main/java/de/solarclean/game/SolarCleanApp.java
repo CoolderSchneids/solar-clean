@@ -55,7 +55,9 @@ final class SolarCleanApp extends ApplicationAdapter {
     private ParkRenderer park;
     private Particles particles;
     private Hud hud;
-    private Mesh body, leg, shadow, tufts, screen, hydrant, pigeon, ground3d, ring;
+    private Mesh body, leg, shadow, tufts, screen, hydrant, pigeon, ground3d, ring, drone, rotor;
+    private Sounds sounds;
+    private int lastStep;
     private float walkPhase, stride;
     private float yaw = 0, pitch = 31, distance = 8, heading, time, saveTimer, messageTimer;
     private String message = "";
@@ -72,6 +74,7 @@ final class SolarCleanApp extends ApplicationAdapter {
         Shaders.setupVersion();
         solid = Shaders.solid();
         particles = new Particles();
+        sounds = new Sounds();
         hud = new Hud();
         sky = Shaders.sky();
         body = Meshes.body();
@@ -79,6 +82,8 @@ final class SolarCleanApp extends ApplicationAdapter {
         shadow = Meshes.shadow();
         tufts = Meshes.tufts();
         screen = Meshes.screen();
+        drone = Meshes.drone();
+        rotor = Meshes.rotor();
         hydrant = Meshes.hydrant();
         pigeon = Meshes.pigeon();
         ground3d = Meshes.ground(900);
@@ -132,7 +137,7 @@ final class SolarCleanApp extends ApplicationAdapter {
             @Override
             public boolean keyDown(int key) {
                 if (key == Keys.ESCAPE) menu = !menu;
-                if (!menu && key >= Keys.NUM_1 && key <= Keys.NUM_7) buy(Upgrade.values()[key - Keys.NUM_1]);
+                if (!menu && key >= Keys.NUM_1 && key < Keys.NUM_1 + Upgrade.values().length) buy(Upgrade.values()[key - Keys.NUM_1]);
                 if (key == Keys.F11) toggleFullscreen();
                 return true;
             }
@@ -158,12 +163,17 @@ final class SolarCleanApp extends ApplicationAdapter {
             public void panelCleaned(int panel) {
                 World w = game.world();
                 park.changed(w.stringOf(panel));
-                if (tmp.set(w.x(panel), 0, w.z(panel)).dst2(player) < 900) particles.sparkle(w.x(panel), w.z(panel));
+                if (tmp.set(w.x(panel), 0, w.z(panel)).dst2(player) < 900) {
+                    particles.sparkle(w.x(panel), w.z(panel));
+                    sounds.clean();
+                }
             }
 
             @Override
             public void stringCompleted(int string) {
                 park.flash(string);
+                int first = string * World.STRING_LENGTH;
+                if (tmp.set(game.world().x(first), 0, game.world().z(first)).dst2(player) < 2500) sounds.stringDone();
                 say(texts.t("Strang sauber! Kettenreaktion!", "String clean! Chain reaction!"), 2);
             }
 
@@ -175,6 +185,7 @@ final class SolarCleanApp extends ApplicationAdapter {
             @Override
             public void pigeonArrived(int string) {
                 park.flash(string);
+                sounds.pigeon();
                 say(texts.t("Gisela die Taube war da! 60 Sekunden lang 5-facher Lohn.",
                         "Gisela the pigeon struck! 5x reward for 60 seconds."), 6);
             }
@@ -192,7 +203,9 @@ final class SolarCleanApp extends ApplicationAdapter {
     }
 
     private void buy(Upgrade u) {
-        if (game.buy(u) && u == Upgrade.TOOL) say(texts.t("Neu: ", "New: ") + texts.tool(game.tool()), 4);
+        if (!game.buy(u)) return;
+        sounds.bought();
+        if (u == Upgrade.TOOL) say(texts.t("Neu: ", "New: ") + texts.tool(game.tool()), 4);
     }
 
     private void toggleFullscreen() {
@@ -223,7 +236,9 @@ final class SolarCleanApp extends ApplicationAdapter {
             dt = 1 / 30f;
             script();
         }
-        if (!menu) simulate(dt);
+        sounds.update(dt);
+        if (menu) sounds.spraying(false);
+        else simulate(dt);
         draw(dt);
         if (screenshots != null) capture();
     }
@@ -241,6 +256,11 @@ final class SolarCleanApp extends ApplicationAdapter {
             player.x = next[0];
             player.z = next[1];
             walkPhase += dt * game.speed() * 2.4f;
+            int steps = (int) (walkPhase / MathUtils.PI);
+            if (steps != lastStep) {
+                lastStep = steps;
+                sounds.step();
+            }
             float limit = game.world().halfWidth() + 15;
             player.x = MathUtils.clamp(player.x, -limit, limit);
             player.z = MathUtils.clamp(player.z, -limit, limit);
@@ -260,8 +280,15 @@ final class SolarCleanApp extends ApplicationAdapter {
                         "Tank empty! Walk to a hydrant (red post)."), 2);
             }
         }
+        sounds.spraying(spraying && game.water() > 0);
         if (game.nearHydrant(player.x, player.z)) game.refill(dt);
         game.update(dt);
+        for (Game.Drone d : game.drones()) {
+            if (d.spraying() && tmp.set(d.x(), 0, d.z()).dst2(player) < 1600) {
+                nozzle.set(d.x(), 2.5f, d.z());
+                particles.spray(nozzle, d.x(), d.z(), 0.5f, 3);
+            }
+        }
         park.update(dt);
         messageTimer -= dt;
         saveTimer += dt;
@@ -347,6 +374,8 @@ final class SolarCleanApp extends ApplicationAdapter {
                     .rotate(Vector3.Y, time * 40));
         }
 
+        drawDrones(range);
+
         park.render(camera, range, quality > 0, time);
         particles.render(camera, menu ? 0 : dt);
 
@@ -396,6 +425,22 @@ final class SolarCleanApp extends ApplicationAdapter {
         solid(body, model.idt().setToTranslation(player.x, bob, player.z).rotate(Vector3.Y, heading));
     }
 
+    private void drawDrones(float range) {
+        int i = 0;
+        for (Game.Drone d : game.drones()) {
+            float y = 2.9f + MathUtils.sin(time * 3 + i++) * 0.08f;
+            if (!camera.frustum.sphereInFrustum(tmp.set(d.x(), y, d.z()), 1) || tmp.dst2(player) > range * range) {
+                continue;
+            }
+            solid(drone, model.idt().setToTranslation(d.x(), y, d.z()));
+            for (int k = 0; k < 4; k++) {
+                float x = k % 2 == 0 ? -0.52f : 0.52f, z = k < 2 ? -0.52f : 0.52f;
+                solid(rotor, model.idt().setToTranslation(d.x() + x, y + 0.15f, d.z() + z)
+                        .rotate(Vector3.Y, time * 1400 + k * 37));
+            }
+        }
+    }
+
     private void solid(Mesh mesh, Matrix4 transform) {
         solid.bind();
         solid.setUniformMatrix("u_model", transform);
@@ -419,8 +464,9 @@ final class SolarCleanApp extends ApplicationAdapter {
         hud.box(24, height - 106, 300 * game.water() / game.tankCapacity(), 12, WATER);
 
         float x = width - 312, y = height - 46;
-        hud.box(x - 8, height - 56 - 7 * 46, 308, 7 * 46 + 46, PANEL);
-        hud.text(x, height - 18, 1.2f, Color.WHITE, texts.t("Verbesserungen (Tasten 1-7)", "Upgrades (keys 1-7)"));
+        int rows = Upgrade.values().length;
+        hud.box(x - 8, height - 56 - rows * 46, 308, rows * 46 + 46, PANEL);
+        hud.text(x, height - 18, 1.2f, Color.WHITE, texts.t("Verbesserungen (Tasten 1-8)", "Upgrades (keys 1-8)"));
         for (Upgrade u : Upgrade.values()) {
             boolean max = game.level(u) >= u.maxLevel, ready = !max && game.money() >= game.cost(u);
             float rowY = y - 40;
@@ -464,6 +510,8 @@ final class SolarCleanApp extends ApplicationAdapter {
         entry(x, y, texts.t("Grafik: ", "Graphics: ") + QUALITY[quality][texts.english ? 1 : 0],
                 () -> quality = (quality + 1) % RANGES.length);
         entry(x, y, texts.t("Sprache: Deutsch", "Language: English"), () -> texts.english = !texts.english);
+        entry(x, y, sounds.on ? texts.t("Ton: an", "Sound: on") : texts.t("Ton: aus", "Sound: off"),
+                () -> sounds.on = !sounds.on);
         entry(x, y, texts.t("Vollbild (F11)", "Fullscreen (F11)"), this::toggleFullscreen);
         entry(x, y, texts.t("Speichern und beenden", "Save and quit"), () -> Gdx.app.exit());
     }
@@ -493,6 +541,7 @@ final class SolarCleanApp extends ApplicationAdapter {
         if (frame == 90) {
             spraying = false;
             game.addMoney(1e7);
+            for (int k = 0; k < 4; k++) game.buy(Upgrade.DRONE);
             for (int s = 0; s < 400; s++) game.cleanString(s + game.world().stringCount() / 2 - 200);
             distance = 45;
             pitch = 38;
@@ -530,6 +579,9 @@ final class SolarCleanApp extends ApplicationAdapter {
         save();
         park.dispose();
         particles.dispose();
+        sounds.dispose();
+        drone.dispose();
+        rotor.dispose();
         hud.dispose();
         solid.dispose();
         sky.dispose();

@@ -262,6 +262,30 @@ final class Meshes {
         return b.build();
     }
 
+    static Mesh drone() {
+        Color white = new Color(0.95f, 0.96f, 0.98f, 1);
+        Boxes b = new Boxes();
+        b.ball(0, 0, 0, 0.34f, 0.18f, 0.34f, white);
+        b.ball(0, 0.10f, 0, 0.20f, 0.14f, 0.20f, TANK);
+        b.ball(0, 0.03f, -0.31f, 0.09f, 0.07f, 0.05f, DARK);
+        b.tube(-0.52f, 0.04f, -0.52f, 0.52f, 0.04f, 0.52f, 0.035f, 0.035f, METAL);
+        b.tube(-0.52f, 0.04f, 0.52f, 0.52f, 0.04f, -0.52f, 0.035f, 0.035f, METAL);
+        for (float x : new float[] {-0.52f, 0.52f}) {
+            for (float z : new float[] {-0.52f, 0.52f}) b.tube(x, 0.02f, z, x, 0.13f, z, 0.07f, 0.05f, VEST);
+        }
+        b.tube(0, -0.14f, 0, 0, -0.30f, 0, 0.05f, 0.08f, CAP);
+        return b.build();
+    }
+
+    /** Ein Rotor, Drehachse im Ursprung. */
+    static Mesh rotor() {
+        Color blade = new Color(0.22f, 0.25f, 0.30f, 1);
+        return new Boxes()
+                .box(0, 0, 0, 0.62f, 0.012f, 0.06f, blade)
+                .box(0, 0, 0, 0.06f, 0.012f, 0.62f, blade)
+                .build();
+    }
+
     static Mesh ground(float half) {
         return new Boxes().box(0, -0.55f, 0, half * 2, 1f, half * 2, Color.WHITE).build();
     }

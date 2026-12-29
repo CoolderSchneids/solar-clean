@@ -165,7 +165,7 @@ final class Shaders {
                 vec2 grid = v_uv * vec2(6.0, 10.0);
                 vec2 fw = max(fwidth(grid), vec2(0.001));
                 vec3 color;
-                if (v_uv.x >= 0.0 && dot(n, view) < 0.0) {
+                if (dot(n, view) < 0.0) {
                     color = vec3(0.30, 0.32, 0.37) * (0.85 + 0.15 * step(0.04, abs(v_uv.x - 0.5))); // Rückseite
                 } else if (v_uv.x < 0.0) {
                     color = vec3(0.66, 0.68, 0.72) * (ambient(n) + SUNLIGHT * diff * 0.6); // Gestell und Rahmen

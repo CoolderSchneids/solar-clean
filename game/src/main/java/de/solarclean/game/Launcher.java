@@ -17,7 +17,7 @@ public final class Launcher {
         config.setBackBufferConfig(8, 8, 8, 0, 24, 0, shots == null ? 4 : 0);
         config.useVsync(true);
         config.setForegroundFPS(120);
-        config.disableAudio(true); // Sounds kommen in Etappe 4
+        config.disableAudio(shots != null); // Testläufe haben keine Soundkarte
         new Lwjgl3Application(new SolarCleanApp(shots), config);
     }
 }

@@ -51,10 +51,28 @@ jobs:
         run: |
           jpackage --type app-image --name SolarClean --input game/build/install/game/lib --main-jar game.jar --main-class de.solarclean.game.Launcher --add-modules java.base,java.desktop,java.logging,java.management,jdk.unsupported --dest dist
           Compress-Archive -Path dist/SolarClean -DestinationPath SolarClean-Windows.zip
+      - uses: actions/setup-java@v4
+        id: jre
+        with:
+          distribution: temurin
+          java-version: '21'
+          java-package: jre
+      - name: Variante ohne eigene exe (signiertes Java plus Startdatei)
+        shell: pwsh
+        run: |
+          $sig = Get-AuthenticodeSignature "${{ steps.jre.outputs.path }}/bin/javaw.exe"
+          Write-Host "javaw.exe: $($sig.Status) / $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw "javaw.exe ist nicht gültig signiert" }
+          $d = "dist/SolarClean-Java"
+          New-Item -ItemType Directory -Force "$d/lib" | Out-Null
+          Copy-Item -Recurse "${{ steps.jre.outputs.path }}" "$d/jre"
+          Copy-Item game/build/install/game/lib/*.jar "$d/lib"
+          Set-Content -Encoding ascii "$d/SolarClean starten.bat" '@echo off', 'start "" "%~dp0jre\bin\javaw.exe" -cp "%~dp0lib\*" de.solarclean.game.Launcher'
+          Compress-Archive -Path $d -DestinationPath SolarClean-ohne-exe.zip
       - name: Unter Releases veröffentlichen
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view prototyp > /dev/null 2>&1 || gh release create prototyp --prerelease --target "$GITHUB_SHA" --title "Solar Clean Prototyp" --notes "ZIP herunterladen, entpacken, SolarClean.exe starten."
-          gh release upload prototyp SolarClean-Windows.zip --clobber
+          gh release upload prototyp SolarClean-Windows.zip SolarClean-ohne-exe.zip --clobber

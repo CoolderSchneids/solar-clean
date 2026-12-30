@@ -210,7 +210,7 @@ final class Shaders {
                     float sweep = fract((v_world.x + v_world.z) * 0.03 - u_time * 0.25);
                     if (v_dirt <= 0.0) color += vec3(0.5, 0.65, 0.8) * smoothstep(0.985, 1.0, sweep);
                 }
-                color += vec3(1.0, 0.85, 0.3) * v_glow;
+                color += vec3(1.0, 0.85, 0.3) * v_glow * 0.4;
                 gl_FragColor = vec4(aim(fog(color, v_world, u_range), v_world), 1.0);
             }
             """;

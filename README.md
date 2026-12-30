@@ -2,8 +2,8 @@
 
 Ein 3D-Incremental-Spiel: einen riesigen Solarpark sauber sprühen.
 
-**Stand:** früher Prototyp. Spielbar sind Laufen, Spritzen, Upgrades, Kettenreaktion,
-Putzdrohnen, Ton, Speichern und drei Weltgrößen. Fahrzeuge, Story, Finale und das
+**Stand:** früher Prototyp. Spielbar sind Startmenü, Laufen, Spritzen, Upgrade-Menü, Karte,
+Kettenreaktion, Putzdrohnen, Ton, Speichern und drei Weltgrößen. Fahrzeuge, Story, Finale und das
 Balancing für 24 Stunden fehlen noch.
 
 ## Spielen (Windows)
@@ -21,8 +21,21 @@ Ein installiertes Java ist nicht nötig. Der Spielstand liegt in `%APPDATA%\Sola
 
 ## Steuerung
 
-WASD laufen, linke Maustaste spritzen, rechte Maustaste drehen, Mausrad zoomen,
-Tasten 1–8 Upgrades, Esc Menü, F11 Vollbild. Wasser gibt es an den Hydranten.
+| Taste | Wirkung |
+| --- | --- |
+| WASD | laufen |
+| linke Maustaste | spritzen |
+| rechte Maustaste halten | Kamera drehen |
+| Mausrad | Zoom |
+| U oder Tab | Upgrade-Menü |
+| M | Karte des ganzen Parks |
+| Esc | Pause und Menü |
+| F11 | Vollbild |
+
+Wasser gibt es an den roten Hydranten.
+
+**Nur zum Testen** (wird später entfernt): F8 verzehnfacht das Geld, F9 putzt 95 % des Parks.
+Zum Abschalten `CHEATS = false` in `game/src/main/java/de/solarclean/game/Dev.java` setzen.
 
 ## Entwicklung
 

@@ -300,7 +300,7 @@ final class Meshes {
     /** Senkrechte Markierung, die von weitem den Kartenpunkt zeigt. */
     static Mesh beacon() {
         Boxes b = new Boxes();
-        b.box(0, 30, 0, 0.25f, 30, 0.25f, new Color(1f, 0.85f, 0.25f, 0.55f));
+        b.box(0, 30, 0, 0.6f, 60, 0.6f, new Color(1f, 0.85f, 0.25f, 0.6f)); // Maße sind ganze Kantenlängen: 0 bis 60 m hoch
         return b.build();
     }
 

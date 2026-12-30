@@ -65,7 +65,7 @@ final class SolarCleanApp extends ApplicationAdapter {
     private int lastStep;
     private float walkPhase, stride;
     float yaw = 0;
-    private float pitch = 31, distance = 8, heading, saveTimer;
+    private float pitch = 31, distance = 8, heading, saveTimer, mapTimer;
     float time, messageTimer;
     String message = "";
     private boolean spraying, clamped, muted;
@@ -396,6 +396,12 @@ final class SolarCleanApp extends ApplicationAdapter {
             }
         }
         park.update(dt);
+        // Drohnen putzen weiter, während die Karte offen ist: jede Sekunde neu zeichnen.
+        mapTimer += dt;
+        if (screen == Screen.MAP && mapTimer > 1) {
+            mapTimer = 0;
+            map.refresh(game.world());
+        }
         messageTimer -= dt;
         saveTimer += dt;
         if (saveTimer > 30) {

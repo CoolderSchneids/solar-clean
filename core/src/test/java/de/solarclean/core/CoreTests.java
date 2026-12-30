@@ -149,20 +149,91 @@ public final class CoreTests {
         });
         test("buying costs money, raises level, price grows", () -> {
             Game g = new Game(WorldSize.SMALL, 1);
-            check(!g.buy(Upgrade.PRESSURE), "no money");
+            check(!g.buy(Upgrade.BOTTLE_PUMP), "no money");
             g.addMoney(1e9);
-            double first = g.cost(Upgrade.PRESSURE);
+            double first = g.cost(Upgrade.BOTTLE_PUMP);
             float power = g.power();
-            check(g.buy(Upgrade.PRESSURE), "bought");
-            check(g.cost(Upgrade.PRESSURE) > first, "dearer");
+            check(g.buy(Upgrade.BOTTLE_PUMP), "bought");
+            check(g.cost(Upgrade.BOTTLE_PUMP) > first, "dearer");
             check(g.power() > power, "stronger");
         });
-        test("tool upgrades stop at the last tool", () -> {
+        test("tools are unlocked in order, equipped and switchable", () -> {
             Game g = new Game(WorldSize.SMALL, 1);
             g.addMoney(1e18);
-            while (g.buy(Upgrade.TOOL)) { }
-            check(g.level(Upgrade.TOOL) == Tool.values().length - 1, "max");
+            check(!g.buy(Upgrade.HOSE_UNLOCK), "can first");
+            check(!g.buy(Upgrade.CAN_ROSE) && !g.equip(Tool.WATERING_CAN), "not owned");
+            check(g.buy(Upgrade.CAN_UNLOCK) && g.tool() == Tool.WATERING_CAN, "can equipped");
+            check(!g.buy(Upgrade.CAN_UNLOCK), "only once");
+            float radius = g.radius();
+            check(g.buy(Upgrade.CAN_ROSE) && g.radius() > radius, "own upgrade counts");
+            check(g.equip(Tool.SPRAY_BOTTLE) && g.radius() == Tool.SPRAY_BOTTLE.radius, "bottle unaffected");
+            check(g.buy(Upgrade.HOSE_UNLOCK) && g.buy(Upgrade.WASHER_UNLOCK), "rest");
             check(g.tool() == Tool.PRESSURE_WASHER, "washer");
+        });
+        test("every tool is stronger than the one before", () -> {
+            Tool[] tools = Tool.values();
+            for (int i = 1; i < tools.length; i++) {
+                check(tools[i].power >= 2 * tools[i - 1].power && tools[i].radius > tools[i - 1].radius, "" + tools[i]);
+            }
+        });
+        test("what the circle touches gets cleaned, even off centre", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            World w = g.world();
+            int p = 5;
+            float before = w.dirt(p);
+            g.spray(w.x(p), w.z(p) + World.GLASS_HALF_DEPTH + 0.4f, 0.5f); // nur der Kreisrand liegt auf dem Panel
+            check(w.dirt(p) < before, "edge counts");
+            float other = w.dirt(p);
+            g.spray(w.x(p), w.z(p) + World.GLASS_HALF_DEPTH + 0.7f, 0.5f);
+            check(w.dirt(p) == other, "outside the circle");
+        });
+        test("aiming ray hits the tilted glass, not a plane below it", () -> {
+            World w = World.generate(WorldSize.SMALL, 1);
+            int p = 205;
+            for (float lz : new float[] {-0.7f, 0f, 0.7f}) {
+                float tx = w.x(p), tz = w.z(p) + lz, ty = World.GLASS_HEIGHT - lz * World.GLASS_SLOPE;
+                float ox = tx + 1, oy = 6, oz = tz + 7;
+                float[] hit = w.pick(ox, oy, oz, tx - ox, ty - oy, tz - oz);
+                check(Math.hypot(hit[0] - tx, hit[2] - tz) < 0.01 && Math.abs(hit[1] - ty) < 0.01, "hit " + lz);
+                check(w.panelAt(hit[0], hit[2]) == p, "panel " + lz);
+            }
+            float lane = w.z(p) + 2;
+            float[] ground = w.pick(w.x(p), 8, lane, 0, -1, 0);
+            check(ground[1] == 0 && w.panelAt(ground[0], ground[2]) == -1, "ground in the lane");
+            check(w.pick(0, 5, 0, 0, 0.5f, 1) == null, "sky");
+        });
+        test("saves of the first prototype still load", () -> {
+            try {
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                World w = World.generate(WorldSize.SMALL, 5);
+                try (java.io.DataOutputStream out = new java.io.DataOutputStream(new java.util.zip.GZIPOutputStream(bytes))) {
+                    out.writeInt(0x534F4C43);
+                    out.writeInt(1);
+                    out.writeUTF("SMALL");
+                    out.writeLong(5);
+                    out.writeDouble(321);
+                    out.writeFloat(4);
+                    String[] names = {"TOOL", "PRESSURE", "NOZZLE", "TANK", "BOOTS", "CHAIN", "TARIFF", "DRONE"};
+                    int[] levels = {2, 3, 1, 4, 0, 0, 2, 2};
+                    out.writeInt(names.length);
+                    for (int i = 0; i < names.length; i++) {
+                        out.writeUTF(names[i]);
+                        out.writeInt(levels[i]);
+                    }
+                    out.writeInt(-1);
+                    out.writeFloat(0);
+                    out.writeFloat(100);
+                    for (int i = 0; i < w.panelCount(); i++) out.writeFloat(i < 10 ? 0 : w.dirt(i));
+                    for (int s = 0; s < w.stringCount(); s++) out.writeBoolean(false);
+                    out.writeInt(0);
+                }
+                Game g = load(bytes.toByteArray());
+                check(g.money() == 321 && g.cleanedPanels() == 10, "state");
+                check(g.tool() == Tool.HOSE && g.level(Upgrade.HOSE_PRESSURE) == 3 && g.level(Upgrade.HOSE_FAN) == 1, "tool");
+                check(g.level(Upgrade.TANK) == 4 && g.level(Upgrade.DRONE) == 2, "rest");
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
         });
         test("pigeon dirties a clean string for a bonus and leaves without penalty", () -> {
             Game g = new Game(WorldSize.SMALL, 1);
@@ -178,13 +249,13 @@ public final class CoreTests {
         test("save and load round trip keeps state, pigeon included", () -> {
             Game g = new Game(WorldSize.SMALL, 5);
             g.addMoney(12345);
-            g.buy(Upgrade.PRESSURE);
+            g.buy(Upgrade.BOTTLE_PUMP);
             g.cleanString(3);
             g.update(5f);
             g.spawnPigeon();
             Game h = load(save(g));
             check(h.money() == g.money(), "money");
-            check(h.level(Upgrade.PRESSURE) == 1, "level");
+            check(h.level(Upgrade.BOTTLE_PUMP) == 1, "level");
             check(h.cleanedPanels() == g.cleanedPanels(), "cleaned");
             check(h.pigeonString() == g.pigeonString(), "pigeon");
             check(h.world().totalDirt() == g.world().totalDirt(), "dirt");

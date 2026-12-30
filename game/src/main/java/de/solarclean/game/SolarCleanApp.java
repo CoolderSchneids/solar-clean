@@ -12,57 +12,63 @@ import com.badlogic.gdx.graphics.PerspectiveCamera;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.PixmapIO;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
-import com.badlogic.gdx.math.Intersector;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Matrix4;
-import com.badlogic.gdx.math.Plane;
+import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
+import com.badlogic.gdx.math.Vector4;
 import com.badlogic.gdx.math.collision.Ray;
 import de.solarclean.core.Game;
 import de.solarclean.core.SaveStore;
+import de.solarclean.core.Tool;
 import de.solarclean.core.Upgrade;
 import de.solarclean.core.World;
 import de.solarclean.core.WorldSize;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.Locale;
 
-/** Spielschleife: Eingabe, Figur, Kamera, Zeichnen, Menü, Speichern. */
+/** Spielschleife: Eingabe, Figur, Kamera, 3D-Zeichnen, Bildschirmwechsel, Speichern. */
 final class SolarCleanApp extends ApplicationAdapter {
-    private static final float[] RANGES = {110, 180, 280, 420};
-    private static final String[][] QUALITY = {{"Niedrig", "Low"}, {"Mittel", "Medium"}, {"Hoch", "High"}, {"Ultra", "Ultra"}};
-    private static final Color PANEL = new Color(0.03f, 0.07f, 0.12f, 0.78f);
-    private static final Color ROW = new Color(0.1f, 0.2f, 0.32f, 0.9f);
-    private static final Color ROW_READY = new Color(0.1f, 0.45f, 0.24f, 0.95f);
-    private static final Color GOLD = new Color(1f, 0.85f, 0.35f, 1f);
-    private static final Color WATER = new Color(0.25f, 0.65f, 1f, 1f);
-
     private static final float PLAYER_RADIUS = 0.3f;
 
     private final String screenshots;
-    private final Texts texts = new Texts();
-    private final Plane ground = new Plane(new Vector3(0, 1, 0), 0);
+    final Texts texts = new Texts();
     private final Matrix4 model = new Matrix4();
-    private final Vector3 player = new Vector3(0, 0, 2);
+    final Vector3 player = new Vector3(0, 0, 2);
     private final Vector3 target = new Vector3(0, 0, -1);
     private final Vector3 nozzle = new Vector3();
     private final Vector3 tmp = new Vector3();
+    /** Zielkreis für die Shader: x, z, Radius, Zustand. */
+    private final Vector4 aim = new Vector4();
 
-    private Game game;
+    Game game;
+    Settings settings;
+    MapView map;
+    Screen screen = Screen.TITLE;
+    /** Wohin "Zurück" aus Einstellungen, Hilfe und Credits führt. */
+    private Screen returnTo = Screen.TITLE;
+    /** Gewählte Weltgröße, die noch bestätigt werden muss. */
+    WorldSize pendingSize;
+    /** Gibt es einen echten Spielstand (nicht nur die Kulisse im Startbildschirm)? */
+    boolean hasSave;
+    /** Markierung von der Karte als (x, z) oder null. */
+    Vector2 waypoint;
     private SaveStore store;
+    private Ui ui;
     private PerspectiveCamera camera;
     private ShaderProgram solid, sky;
     private ParkRenderer park;
     private Particles particles;
     private Hud hud;
-    private Mesh body, leg, shadow, tufts, screen, hydrant, pigeon, ground3d, ring, drone, rotor;
+    private Mesh body, leg, shadow, tufts, screenQuad, hydrant, pigeon, ground3d, drone, rotor, beacon;
     private Sounds sounds;
     private int lastStep;
     private float walkPhase, stride;
-    private float yaw = 0, pitch = 31, distance = 8, heading, time, saveTimer, messageTimer;
-    private String message = "";
-    private boolean menu, spraying;
-    private int quality = 1;
+    float yaw = 0;
+    private float pitch = 31, distance = 8, heading, saveTimer;
+    float time, messageTimer;
+    String message = "";
+    private boolean spraying, clamped, muted;
     private int lastX, lastY, frame;
 
     SolarCleanApp(String screenshots) {
@@ -76,38 +82,41 @@ final class SolarCleanApp extends ApplicationAdapter {
         particles = new Particles();
         sounds = new Sounds();
         hud = new Hud();
+        map = new MapView();
         sky = Shaders.sky();
         body = Meshes.body();
         leg = Meshes.leg();
         shadow = Meshes.shadow();
         tufts = Meshes.tufts();
-        screen = Meshes.screen();
+        screenQuad = Meshes.screen();
         drone = Meshes.drone();
         rotor = Meshes.rotor();
         hydrant = Meshes.hydrant();
         pigeon = Meshes.pigeon();
         ground3d = Meshes.ground(900);
-        ring = Meshes.ring();
+        beacon = Meshes.beacon();
         camera = new PerspectiveCamera(60, Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
         camera.near = 0.3f;
+        settings = new Settings(screenshots == null ? savePath().resolveSibling("settings.properties") : null);
+        applySettings();
+        if (settings.fullscreen) Gdx.graphics.setFullscreenMode(Gdx.graphics.getDisplayMode());
+        ui = new Ui(this, hud);
         store = new SaveStore(savePath());
         Game loaded = screenshots == null ? store.load() : null;
-        if (loaded != null) start(loaded);
-        else {
-            start(new Game(screenshots == null ? WorldSize.MEDIUM : WorldSize.SMALL, screenshots == null ? System.nanoTime() : 1));
-            intro();
-            if (store.broken()) {
-                say(texts.t("Alter Spielstand war beschädigt und wurde als .bak gesichert.",
-                        "The old save was damaged and kept as .bak."), 10);
-            }
+        hasSave = loaded != null;
+        start(loaded != null ? loaded : backdrop());
+        if (screenshots == null && store.broken()) {
+            say(texts.t("Alter Spielstand war beschädigt und wurde als .bak gesichert.",
+                    "The old save was damaged and kept as .bak."), 10);
         }
         Gdx.input.setInputProcessor(new InputAdapter() {
             @Override
             public boolean touchDown(int x, int y, int pointer, int button) {
                 lastX = x;
                 lastY = y;
-                float uy = Gdx.graphics.getHeight() - y;
-                if (button == Buttons.LEFT && !hud.click(x, uy) && !menu && !hud.covers(x, uy)) spraying = true;
+                if (button == Buttons.LEFT && !hud.click(hud.toX(x), hud.toY(y)) && screen == Screen.PLAY) {
+                    spraying = true;
+                }
                 return true;
             }
 
@@ -119,7 +128,7 @@ final class SolarCleanApp extends ApplicationAdapter {
 
             @Override
             public boolean touchDragged(int x, int y, int pointer) {
-                if (Gdx.input.isButtonPressed(Buttons.RIGHT) && !menu) {
+                if (Gdx.input.isButtonPressed(Buttons.RIGHT) && screen == Screen.PLAY) {
                     yaw -= (x - lastX) * 0.3f;
                     pitch = MathUtils.clamp(pitch + (y - lastY) * 0.25f, 4, 75);
                 }
@@ -130,18 +139,108 @@ final class SolarCleanApp extends ApplicationAdapter {
 
             @Override
             public boolean scrolled(float amountX, float amountY) {
-                distance = MathUtils.clamp(distance * (1 + 0.12f * amountY), 5, 45);
+                if (screen == Screen.PLAY) distance = MathUtils.clamp(distance * (1 + 0.12f * amountY), 5, 45);
                 return true;
             }
 
             @Override
             public boolean keyDown(int key) {
-                if (key == Keys.ESCAPE) menu = !menu;
-                if (!menu && key >= Keys.NUM_1 && key < Keys.NUM_1 + Upgrade.values().length) buy(Upgrade.values()[key - Keys.NUM_1]);
-                if (key == Keys.F11) toggleFullscreen();
+                key(key);
                 return true;
             }
         });
+    }
+
+    private void key(int key) {
+        boolean inGame = screen.running() || screen == Screen.PAUSE;
+        if (key == Keys.ESCAPE) {
+            if (screen == Screen.PLAY) open(Screen.PAUSE);
+            else back();
+        } else if ((key == Keys.U || key == Keys.TAB) && inGame) {
+            open(screen == Screen.UPGRADES ? Screen.PLAY : Screen.UPGRADES);
+        } else if (key == Keys.M && inGame) {
+            open(screen == Screen.MAP ? Screen.PLAY : Screen.MAP);
+        } else if (key == Keys.F11) {
+            toggleFullscreen();
+        } else if (Dev.CHEATS && inGame && key == Keys.F8) {
+            cheatMoney();
+        } else if (Dev.CHEATS && inGame && key == Keys.F9) {
+            cheatClean();
+        }
+    }
+
+    // --- Wechsel zwischen den Bildschirmen -----------------------------------------------
+
+    void open(Screen next) {
+        spraying = false;
+        pendingSize = null;
+        screen = next;
+        if (next == Screen.MAP) map.refresh(game.world());
+    }
+
+    /** Einstellungen, Hilfe, Credits: merkt sich, woher man kam. */
+    void openSub(Screen next) {
+        returnTo = screen;
+        open(next);
+    }
+
+    void back() {
+        switch (screen) {
+            case SETTINGS -> {
+                settings.save();
+                open(returnTo);
+            }
+            case HELP, CREDITS -> open(returnTo);
+            case NEW_GAME -> {
+                if (pendingSize != null) pendingSize = null;
+                else open(Screen.TITLE);
+            }
+            case PAUSE, UPGRADES, MAP -> open(Screen.PLAY);
+            default -> { }
+        }
+    }
+
+    void continueGame() {
+        open(Screen.PLAY);
+    }
+
+    void toTitle() {
+        save();
+        open(Screen.TITLE);
+    }
+
+    void choose(WorldSize size) {
+        if (hasSave) pendingSize = size;
+        else startNew(size);
+    }
+
+    void startNew(WorldSize size) {
+        start(new Game(size, screenshots == null ? System.nanoTime() : 1));
+        hasSave = true;
+        yaw = 0;
+        pitch = 31;
+        distance = 8;
+        ui.tab = de.solarclean.core.Device.SPRAY_BOTTLE;
+        open(Screen.PLAY);
+        intro();
+        save();
+    }
+
+    /** Kulisse für den Startbildschirm, solange es keinen Spielstand gibt. */
+    private Game backdrop() {
+        Game demo = new Game(WorldSize.SMALL, 7);
+        int columns = demo.world().columns();
+        int middle = demo.world().stringOf(demo.world().nearestDirty(0, 0));
+        for (int row = -3; row <= 2; row++) {
+            for (int column = -1; column <= 0; column++) demo.cleanString(middle + row * columns + column);
+        }
+        return demo;
+    }
+
+    void applySettings() {
+        texts.english = settings.english;
+        sounds.on = settings.sound;
+        sounds.volume = settings.volume / 100f;
     }
 
     private static Path savePath() {
@@ -152,6 +251,8 @@ final class SolarCleanApp extends ApplicationAdapter {
 
     private void start(Game next) {
         game = next;
+        waypoint = null;
+        messageTimer = 0;
         if (park != null) park.dispose();
         park = new ParkRenderer(game.world());
         // Start in der Gasse zwischen zwei Reihen.
@@ -163,7 +264,7 @@ final class SolarCleanApp extends ApplicationAdapter {
             public void panelCleaned(int panel) {
                 World w = game.world();
                 park.changed(w.stringOf(panel));
-                if (tmp.set(w.x(panel), 0, w.z(panel)).dst2(player) < 900) {
+                if (!muted && tmp.set(w.x(panel), 0, w.z(panel)).dst2(player) < 900) {
                     particles.sparkle(w.x(panel), w.z(panel));
                     sounds.clean();
                 }
@@ -171,6 +272,7 @@ final class SolarCleanApp extends ApplicationAdapter {
 
             @Override
             public void stringCompleted(int string) {
+                if (muted) return;
                 park.flash(string);
                 int first = string * World.STRING_LENGTH;
                 if (tmp.set(game.world().x(first), 0, game.world().z(first)).dst2(player) < 2500) sounds.stringDone();
@@ -202,19 +304,52 @@ final class SolarCleanApp extends ApplicationAdapter {
         messageTimer = seconds;
     }
 
-    private void buy(Upgrade u) {
+    void buy(Upgrade u) {
         if (!game.buy(u)) return;
         sounds.bought();
-        if (u == Upgrade.TOOL) say(texts.t("Neu: ", "New: ") + texts.tool(game.tool()), 4);
+        if (u.isUnlock()) say(texts.t("Neu ausgerüstet: ", "Now equipped: ") + texts.tool(game.tool()), 4);
     }
 
-    private void toggleFullscreen() {
-        if (Gdx.graphics.isFullscreen()) Gdx.graphics.setWindowedMode(1280, 720);
-        else Gdx.graphics.setFullscreenMode(Gdx.graphics.getDisplayMode());
+    void equip(Tool tool) {
+        if (game.equip(tool)) sounds.bought();
+    }
+
+    void cheatMoney() {
+        Dev.money(game);
+    }
+
+    void cheatClean() {
+        muted = true;
+        Dev.cleanMost(game);
+        muted = false;
+        if (screen == Screen.MAP) map.refresh(game.world());
+    }
+
+    void setWaypoint(float x, float z) {
+        waypoint = new Vector2(x, z);
+    }
+
+    void markNearest() {
+        int panel = game.world().nearestDirty(player.x, player.z);
+        if (panel >= 0) setWaypoint(game.world().x(panel), game.world().z(panel));
+    }
+
+    /** Pfeil in Richtung (dx, dz), bezogen auf die Blickrichtung der Kamera. */
+    String arrow(float dx, float dz) {
+        float angle = MathUtils.atan2Deg(dx, -dz) + yaw; // 0 = geradeaus, 90 = rechts
+        int sector = Math.floorMod(Math.round(angle / 45), 8);
+        return String.valueOf("↑↗→↘↓↙←↖".charAt(sector));
+    }
+
+    void toggleFullscreen() {
+        settings.fullscreen = !settings.fullscreen;
+        if (settings.fullscreen) Gdx.graphics.setFullscreenMode(Gdx.graphics.getDisplayMode());
+        else Gdx.graphics.setWindowedMode(1280, 720);
+        settings.save();
     }
 
     private void save() {
-        if (screenshots != null) return;
+        if (screenshots != null || !hasSave) return;
         try {
             store.save(game);
         } catch (IOException e) {
@@ -227,6 +362,7 @@ final class SolarCleanApp extends ApplicationAdapter {
         if (width == 0 || height == 0) return;
         camera.viewportWidth = width;
         camera.viewportHeight = height;
+        hud.resize(width, height);
     }
 
     @Override
@@ -236,15 +372,40 @@ final class SolarCleanApp extends ApplicationAdapter {
             dt = 1 / 30f;
             script();
         }
+        time += dt;
         sounds.update(dt);
-        if (menu) sounds.spraying(false);
-        else simulate(dt);
+        if (screen.running()) simulate(dt);
+        else sounds.spraying(false);
         draw(dt);
         if (screenshots != null) capture();
     }
 
     private void simulate(float dt) {
-        time += dt;
+        if (screen == Screen.PLAY) control(dt);
+        else {
+            stride = 0;
+            sounds.spraying(false);
+        }
+        game.update(dt);
+        if (screen == Screen.PLAY) {
+            for (Game.Drone d : game.drones()) {
+                if (d.spraying() && tmp.set(d.x(), 0, d.z()).dst2(player) < 1600) {
+                    nozzle.set(d.x(), 2.5f, d.z());
+                    particles.spray(nozzle, d.x(), 1.2f, d.z(), 0.5f, 3);
+                }
+            }
+        }
+        park.update(dt);
+        messageTimer -= dt;
+        saveTimer += dt;
+        if (saveTimer > 30) {
+            saveTimer = 0;
+            save();
+        }
+    }
+
+    /** Laufen, Zielen, Spritzen und Auffüllen. */
+    private void control(float dt) {
         float forward = (pressed(Keys.W, Keys.UP) ? 1 : 0) - (pressed(Keys.S, Keys.DOWN) ? 1 : 0);
         float side = (pressed(Keys.D, Keys.RIGHT) ? 1 : 0) - (pressed(Keys.A, Keys.LEFT) ? 1 : 0);
         boolean walking = forward != 0 || side != 0;
@@ -266,14 +427,16 @@ final class SolarCleanApp extends ApplicationAdapter {
             player.z = MathUtils.clamp(player.z, -limit, limit);
             heading = MathUtils.atan2Deg(-tmp.x, -tmp.z);
         }
-        placeCamera();
+        if (waypoint != null && waypoint.dst(player.x, player.z) < 5) waypoint = null;
+        placeCamera(yaw, pitch, distance);
         if (screenshots == null) aim(Gdx.input.getX(), Gdx.input.getY());
         if (spraying) {
             heading = MathUtils.atan2Deg(-(target.x - player.x), -(target.z - player.z));
             if (game.water() > 0) {
                 game.spray(target.x, target.z, dt);
                 nozzle.set(0.36f, 1.1f, -0.85f).rotate(Vector3.Y, heading).add(player);
-                particles.spray(nozzle, target.x, target.z, game.radius() * 0.8f, 14 + game.level(Upgrade.TOOL) * 6);
+                particles.spray(nozzle, target.x, target.y, target.z, game.radius() * 0.8f,
+                        14 + game.tool().ordinal() * 6);
                 markSprayed();
             } else {
                 say(texts.t("Tank leer! Lauf zu einem Hydranten (roter Pfosten).",
@@ -282,24 +445,10 @@ final class SolarCleanApp extends ApplicationAdapter {
         }
         sounds.spraying(spraying && game.water() > 0);
         if (game.nearHydrant(player.x, player.z)) game.refill(dt);
-        game.update(dt);
-        for (Game.Drone d : game.drones()) {
-            if (d.spraying() && tmp.set(d.x(), 0, d.z()).dst2(player) < 1600) {
-                nozzle.set(d.x(), 2.5f, d.z());
-                particles.spray(nozzle, d.x(), d.z(), 0.5f, 3);
-            }
-        }
-        park.update(dt);
-        messageTimer -= dt;
-        saveTimer += dt;
-        if (saveTimer > 30) {
-            saveTimer = 0;
-            save();
-        }
     }
 
     private void markSprayed() {
-        game.world().forEachInRadius(target.x, target.z, game.radius(),
+        game.world().forEachTouching(target.x, target.z, game.radius(),
                 (panel, d) -> park.changed(game.world().stringOf(panel)));
     }
 
@@ -307,50 +456,67 @@ final class SolarCleanApp extends ApplicationAdapter {
         return Gdx.input.isKeyPressed(a) || Gdx.input.isKeyPressed(b);
     }
 
-    private void placeCamera() {
+    private void placeCamera(float yaw, float pitch, float distance) {
         float flat = distance * MathUtils.cosDeg(pitch);
         camera.position.set(player.x + MathUtils.sinDeg(yaw) * flat, 1.2f + distance * MathUtils.sinDeg(pitch),
                 player.z + MathUtils.cosDeg(yaw) * flat);
         camera.up.set(Vector3.Y);
         camera.lookAt(player.x, 1.2f + distance * 0.15f, player.z);
-        camera.far = RANGES[quality] + 60;
+        camera.far = Settings.RANGES[settings.quality] + 60;
         camera.update();
     }
 
-    /** Mauszeiger auf Panelhöhe projizieren und auf die Reichweite begrenzen. */
+    /** Was liegt unter dem Mauszeiger? Panelfläche oder Boden, begrenzt auf die Reichweite. */
     private void aim(int screenX, int screenY) {
         Ray ray = camera.getPickRay(screenX, screenY);
-        ground.d = -1.1f;
-        if (!Intersector.intersectRayPlane(ray, ground, tmp)) return;
-        float dx = tmp.x - player.x, dz = tmp.z - player.z;
-        float length = (float) Math.hypot(dx, dz), reach = game.tool().reach;
-        if (length > reach) {
-            dx *= reach / length;
-            dz *= reach / length;
+        float[] hit = game.world().pick(ray.origin.x, ray.origin.y, ray.origin.z,
+                ray.direction.x, ray.direction.y, ray.direction.z);
+        float reach = game.reach();
+        float x, z;
+        if (hit != null) {
+            x = hit[0];
+            z = hit[2];
+        } else { // Blick in den Himmel: in dieser Richtung bis zur vollen Reichweite
+            x = player.x + ray.direction.x * 1000;
+            z = player.z + ray.direction.z * 1000;
         }
-        target.set(player.x + dx, 0, player.z + dz);
+        float dx = x - player.x, dz = z - player.z;
+        float length = (float) Math.hypot(dx, dz);
+        clamped = length > reach;
+        if (clamped) {
+            x = player.x + dx * reach / length;
+            z = player.z + dz * reach / length;
+        }
+        target.set(x, game.world().surfaceHeight(x, z), z);
     }
 
     private void draw(float dt) {
-        int width = Gdx.graphics.getWidth(), height = Gdx.graphics.getHeight();
-        float range = RANGES[quality];
-        placeCamera();
+        float range = Settings.RANGES[settings.quality];
+        boolean sub = screen == Screen.SETTINGS || screen == Screen.HELP || screen == Screen.CREDITS;
+        boolean title = screen == Screen.TITLE || screen == Screen.NEW_GAME || sub && returnTo == Screen.TITLE;
+        // Im Startbildschirm kreist die Kamera langsam über den Park.
+        if (title) placeCamera(time * 3, 24, 24);
+        else placeCamera(yaw, pitch, distance);
         Gdx.gl.glViewport(0, 0, Gdx.graphics.getBackBufferWidth(), Gdx.graphics.getBackBufferHeight());
         Gdx.gl.glClearColor(0.62f, 0.76f, 0.92f, 1);
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT | GL20.GL_DEPTH_BUFFER_BIT);
         Gdx.gl.glEnable(GL20.GL_DEPTH_TEST);
         Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
 
+        if (screen == Screen.PLAY) aim.set(target.x, target.z, game.radius(), clamped ? 2 : 1);
+        else aim.set(0, 0, 0, 0);
+
         drawSky(range);
         solid.bind();
         solid.setUniformMatrix("u_viewProj", camera.combined);
         solid.setUniformf("u_eye", camera.position);
         solid.setUniformf("u_range", range);
+        solid.setUniformf("u_aim", aim.x, aim.y, aim.z, aim.w);
         solid.setUniformf("u_ground", 1);
         solid.setUniformf("u_rowZ", game.world().z(0));
         solid(ground3d, model.idt().setToTranslation(player.x, 0, player.z));
         solid.setUniformf("u_ground", 0);
-        if (quality > 0) drawTufts();
+        if (settings.quality > 0) drawTufts();
 
         float spacing = Game.HYDRANT_SPACING;
         int reach = (int) (Math.min(range, 140) / spacing) + 1;
@@ -365,7 +531,6 @@ final class SolarCleanApp extends ApplicationAdapter {
             }
         }
         drawFigure();
-        solid(ring, model.idt().setToTranslation(target.x, 1.7f, target.z).scale(game.radius(), 1, game.radius()));
         int s = game.pigeonString();
         if (s >= 0) {
             int panel = s * World.STRING_LENGTH + World.STRING_LENGTH / 2;
@@ -376,14 +541,21 @@ final class SolarCleanApp extends ApplicationAdapter {
 
         drawDrones(range);
 
-        park.render(camera, range, quality > 0, time);
-        particles.render(camera, menu ? 0 : dt);
+        park.render(camera, range, settings.quality > 0, time, aim);
+        if (waypoint != null && !title) {
+            Gdx.gl.glEnable(GL20.GL_BLEND);
+            Gdx.gl.glDepthMask(false);
+            solid.bind();
+            solid.setUniformf("u_range", 100000); // die Säule soll auch in der Ferne nicht im Dunst verschwinden
+            solid(beacon, model.idt().setToTranslation(waypoint.x, 0, waypoint.y));
+            solid.setUniformf("u_range", range);
+            Gdx.gl.glDepthMask(true);
+            Gdx.gl.glDisable(GL20.GL_BLEND);
+        }
+        particles.render(camera, screen == Screen.PAUSE ? 0 : dt);
 
         Gdx.gl.glDisable(GL20.GL_DEPTH_TEST);
-        hud.begin();
-        if (menu) drawMenu(width, height);
-        else drawHud(width, height);
-        hud.draw(width, height);
+        ui.draw();
     }
 
     private void drawSky(float range) {
@@ -392,14 +564,14 @@ final class SolarCleanApp extends ApplicationAdapter {
         sky.setUniformMatrix("u_inverse", camera.invProjectionView);
         sky.setUniformf("u_eye", camera.position);
         sky.setUniformf("u_time", time);
-        screen.render(sky, GL20.GL_TRIANGLES);
+        screenQuad.render(sky, GL20.GL_TRIANGLES);
         Gdx.gl.glEnable(GL20.GL_DEPTH_TEST);
     }
 
     /** Wiesenstücke rund um die Figur, am Reihenraster ausgerichtet. */
     private void drawTufts() {
         float row = game.world().z(0);
-        int reach = quality + 1;
+        int reach = settings.quality + 1;
         int cx = MathUtils.floor(player.x / 16), cz = MathUtils.floor((player.z - row) / 16);
         for (int x = cx - reach; x <= cx + reach; x++) {
             for (int z = cz - reach; z <= cz + reach; z++) {
@@ -447,118 +619,74 @@ final class SolarCleanApp extends ApplicationAdapter {
         mesh.render(solid, GL20.GL_TRIANGLES);
     }
 
-    private String number(double value) {
-        Locale locale = texts.english ? Locale.US : Locale.GERMANY;
-        if (value >= 1e9) return String.format(locale, "%.2f " + texts.t("Mrd.", "B"), value / 1e9);
-        if (value >= 1e6) return String.format(locale, "%.2f " + texts.t("Mio.", "M"), value / 1e6);
-        return String.format(locale, "%,d", (long) value);
-    }
-
-    private void drawHud(int width, int height) {
-        hud.box(12, height - 118, 330, 106, PANEL);
-        hud.text(24, height - 22, 1.7f, GOLD, texts.t("Geld: ", "Money: ") + number(game.money()));
-        hud.text(24, height - 52, 1.1f, Color.WHITE, texts.t("Sauber: ", "Clean: ") + number(game.cleanedPanels())
-                + " / " + number(game.world().panelCount()));
-        hud.text(24, height - 74, 1.1f, Color.WHITE, texts.tool(game.tool()));
-        hud.box(24, height - 106, 300, 12, ROW);
-        hud.box(24, height - 106, 300 * game.water() / game.tankCapacity(), 12, WATER);
-
-        float x = width - 312, y = height - 46;
-        int rows = Upgrade.values().length;
-        hud.box(x - 8, height - 56 - rows * 46, 308, rows * 46 + 46, PANEL);
-        hud.text(x, height - 18, 1.2f, Color.WHITE, texts.t("Verbesserungen (Tasten 1-8)", "Upgrades (keys 1-8)"));
-        for (Upgrade u : Upgrade.values()) {
-            boolean max = game.level(u) >= u.maxLevel, ready = !max && game.money() >= game.cost(u);
-            float rowY = y - 40;
-            hud.button(x, rowY, 292, 40, ready ? ROW_READY : ROW, () -> buy(u));
-            String name = (u.ordinal() + 1) + "  " + texts.upgrade(u);
-            hud.text(x + 8, rowY + 34, 1.05f, Color.WHITE, name);
-            String price = max ? "MAX" : number(game.cost(u));
-            hud.text(x + 8, rowY + 17, 0.95f, GOLD, texts.t("Stufe ", "Level ") + game.level(u) + "   " + price);
-            y -= 46;
-        }
-
-        if (game.water() < game.tankCapacity() * 0.25f) {
-            float dx = game.hydrantX(player.x) - player.x, dz = game.hydrantZ(player.z) - player.z;
-            hud.text(24, height - 130, 1.2f, WATER, texts.t("Nächster Hydrant: ", "Nearest hydrant: ")
-                    + Math.round(Math.hypot(dx, dz)) + " m");
-        }
-        if (messageTimer > 0) {
-            hud.box(width / 2f - 300, 56, 600, 34, PANEL);
-            hud.text(width / 2f - 286, 80, 1.1f, GOLD, message);
-        }
-        hud.text(14, 26, 0.95f, Color.WHITE, texts.t(
-                "WASD laufen  |  Linke Maus spritzen  |  Rechte Maus drehen  |  Mausrad Zoom  |  Esc Menü",
-                "WASD move  |  Left mouse spray  |  Right mouse rotate  |  Wheel zoom  |  Esc menu"));
-    }
-
-    private void drawMenu(int width, int height) {
-        float x = width / 2f - 200;
-        float[] y = {height - 110};
-        hud.box(0, 0, width, height, PANEL);
-        hud.text(x, height - 40, 2.6f, GOLD, "Solar Clean");
-        entry(x, y, texts.t("Weiterspielen", "Continue"), () -> menu = false);
-        for (WorldSize size : WorldSize.values()) {
-            entry(x, y, texts.t("Neues Spiel: ", "New game: ") + texts.size(size)
-                    + texts.t(" (überschreibt)", " (overwrites)"), () -> {
-                start(new Game(size, System.nanoTime()));
-                intro();
-                menu = false;
-                save();
-            });
-        }
-        entry(x, y, texts.t("Grafik: ", "Graphics: ") + QUALITY[quality][texts.english ? 1 : 0],
-                () -> quality = (quality + 1) % RANGES.length);
-        entry(x, y, texts.t("Sprache: Deutsch", "Language: English"), () -> texts.english = !texts.english);
-        entry(x, y, sounds.on ? texts.t("Ton: an", "Sound: on") : texts.t("Ton: aus", "Sound: off"),
-                () -> sounds.on = !sounds.on);
-        entry(x, y, texts.t("Vollbild (F11)", "Fullscreen (F11)"), this::toggleFullscreen);
-        entry(x, y, texts.t("Speichern und beenden", "Save and quit"), () -> Gdx.app.exit());
-    }
-
-    private void entry(float x, float[] y, String label, Runnable action) {
-        hud.button(x, y[0] - 40, 400, 40, ROW, action);
-        hud.text(x + 14, y[0] - 13, 1.2f, Color.WHITE, label);
-        y[0] -= 50;
-    }
-
     // --- Testbilder ----------------------------------------------------------------------
 
     private void script() {
         frame++;
-        if (frame == 2) {
-            int columns = game.world().columns();
-            int middle = game.world().stringOf(game.world().nearestDirty(0, 0));
-            game.cleanString(middle - 1);
-            game.cleanString(middle - columns);
-            pitch = 31;
+        if (frame == 20) open(Screen.NEW_GAME);
+        if (frame == 26) openSub(Screen.HELP);
+        if (frame == 32) {
+            open(Screen.TITLE);
+            openSub(Screen.SETTINGS);
         }
-        if (frame >= 40 && frame < 75) {
+        if (frame == 38) {
+            returnTo = Screen.TITLE;
+            startNew(WorldSize.SMALL);
+            game.addMoney(1500);
+            game.buy(Upgrade.CAN_UNLOCK);
+            game.buy(Upgrade.HOSE_UNLOCK);
+        }
+        if (frame >= 45 && frame < 76) {
             spraying = true;
             game.refill(1);
-            target.set(1.5f, 0, -0.5f);
+            aim(690, 350); // echter Weg vom Mauszeiger auf die Panelfläche
         }
-        if (frame == 90) {
+        if (frame == 76) {
             spraying = false;
-            game.addMoney(1e7);
-            for (int k = 0; k < 4; k++) game.buy(Upgrade.DRONE);
-            for (int s = 0; s < 400; s++) game.cleanString(s + game.world().stringCount() / 2 - 200);
-            distance = 45;
-            pitch = 38;
+            game.addMoney(2500);
+            for (int s = 0; s < game.world().stringCount() / 3; s++) game.cleanString(s * 3);
         }
-        if (frame >= 128 && frame < 148) {
-            distance = 5;
-            pitch = 17;
-            yaw = 145;
-            walkPhase = 1.1f;
-            stride = 1;
+        if (frame == 86) {
+            open(Screen.UPGRADES);
+            ui.tab = de.solarclean.core.Device.WATERING_CAN;
         }
-        if (frame == 150) menu = true;
+        if (frame == 94) {
+            ui.tab = de.solarclean.core.Device.DRONE;
+            game.addMoney(40000);
+            game.buy(Upgrade.DRONE);
+            game.buy(Upgrade.DRONE);
+        }
+        if (frame == 100) ui.tab = de.solarclean.core.Device.PRESSURE_WASHER;
+        if (frame == 108) {
+            cheatClean();
+            setWaypoint(40, -60);
+            open(Screen.MAP);
+        }
+        if (frame == 118) open(Screen.PAUSE);
+        if (frame == 126) {
+            open(Screen.PLAY);
+            messageTimer = 0;
+            setWaypoint(player.x - 12, player.z - 45);
+            aim(1100, 200);
+        }
     }
 
     private void capture() {
-        String name = frame == 25 ? "1-start" : frame == 70 ? "2-spritzen" : frame == 125 ? "3-weitblick"
-                : frame == 145 ? "5-figur" : frame == 155 ? "4-menue" : null;
+        String name = switch (frame) {
+            case 16 -> "01-titel";
+            case 24 -> "02-neues-spiel";
+            case 30 -> "03-hilfe";
+            case 36 -> "04-einstellungen";
+            case 72 -> "05-spritzen";
+            case 84 -> "06-anzeige";
+            case 92 -> "07-upgrades-kanne";
+            case 98 -> "08-upgrades-drohnen";
+            case 105 -> "09-upgrades-gesperrt";
+            case 114 -> "10-karte";
+            case 122 -> "11-pause";
+            case 135 -> "12-markierung";
+            default -> null;
+        };
         if (name != null) {
             Pixmap image = Pixmap.createFromFrameBuffer(0, 0, Gdx.graphics.getBackBufferWidth(),
                     Gdx.graphics.getBackBufferHeight());
@@ -566,7 +694,7 @@ final class SolarCleanApp extends ApplicationAdapter {
                     image, 6, true);
             image.dispose();
         }
-        if (frame >= 160) Gdx.app.exit();
+        if (frame >= 140) Gdx.app.exit();
     }
 
     @Override
@@ -589,10 +717,11 @@ final class SolarCleanApp extends ApplicationAdapter {
         leg.dispose();
         shadow.dispose();
         tufts.dispose();
-        screen.dispose();
+        screenQuad.dispose();
+        map.dispose();
+        beacon.dispose();
         hydrant.dispose();
         pigeon.dispose();
         ground3d.dispose();
-        ring.dispose();
     }
 }

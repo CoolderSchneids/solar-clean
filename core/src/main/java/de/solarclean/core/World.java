@@ -16,6 +16,12 @@ public final class World {
     public static final float PANEL_HALF_WIDTH = 0.64f;
     public static final float PANEL_HALF_DEPTH = 0.86f;
 
+    /** Lage der Glasfläche, passend zum 3D-Modell: Höhe in der Mitte, Neigung, halbe Ausmaße im Grundriss. */
+    public static final float GLASS_HEIGHT = 1.165f;
+    public static final float GLASS_SLOPE = 0.57735f; // 30 Grad
+    public static final float GLASS_HALF_DEPTH = 0.823f;
+    public static final float GLASS_HALF_WIDTH = 0.6f;
+
     /** Wird für jedes Panel im Umkreis aufgerufen. */
     public interface PanelVisitor {
         void visit(int panel, float distance);
@@ -163,6 +169,72 @@ public final class World {
                 }
             }
         }
+    }
+
+    /** Alle Panels, deren Fläche der Kreis berührt. Die Entfernung ist die bis zum Panelrand (0 = darüber). */
+    public void forEachTouching(float px, float pz, float radius, PanelVisitor visitor) {
+        float left = columns * STRING_PITCH / 2f, top = rows * ROW_PITCH / 2f;
+        float reachZ = radius + GLASS_HALF_DEPTH, reachX = radius + GLASS_HALF_WIDTH;
+        int r0 = Math.max(0, (int) Math.ceil((pz - reachZ + top) / ROW_PITCH));
+        int r1 = Math.min(rows - 1, (int) Math.floor((pz + reachZ + top) / ROW_PITCH));
+        int c0 = Math.max(0, (int) Math.floor((px - reachX + left) / STRING_PITCH));
+        int c1 = Math.min(columns - 1, (int) Math.floor((px + reachX + left) / STRING_PITCH));
+        for (int r = r0; r <= r1; r++) {
+            for (int c = c0; c <= c1; c++) {
+                int string = r * columns + c;
+                if (string >= stringCount()) continue;
+                for (int i = string * STRING_LENGTH; i < (string + 1) * STRING_LENGTH; i++) {
+                    float dx = Math.max(0, Math.abs(x(i) - px) - GLASS_HALF_WIDTH);
+                    float dz = Math.max(0, Math.abs(z(i) - pz) - GLASS_HALF_DEPTH);
+                    float dist = (float) Math.hypot(dx, dz);
+                    if (dist <= radius) visitor.visit(i, dist);
+                }
+            }
+        }
+    }
+
+    /** Panel, das im Grundriss unter diesem Punkt liegt (Spalte zwischen Nachbarn zählt mit), oder -1. */
+    public int panelAt(float px, float pz) {
+        float left = columns * STRING_PITCH / 2f, top = rows * ROW_PITCH / 2f;
+        int row = Math.round((pz + top) / ROW_PITCH);
+        if (row < 0 || row >= rows || Math.abs(pz - (row * ROW_PITCH - top)) > GLASS_HALF_DEPTH) return -1;
+        int column = (int) Math.floor((px + left + PANEL_PITCH / 2) / STRING_PITCH);
+        if (column < 0 || column >= columns || row * columns + column >= stringCount()) return -1;
+        int k = Math.round((px + left - column * STRING_PITCH) / PANEL_PITCH);
+        if (k < 0 || k >= STRING_LENGTH) return -1;
+        return (row * columns + column) * STRING_LENGTH + k;
+    }
+
+    /** Höhe der sichtbaren Oberfläche: Panelglas oder Boden. */
+    public float surfaceHeight(float px, float pz) {
+        int panel = panelAt(px, pz);
+        return panel < 0 ? 0 : GLASS_HEIGHT - (pz - z(panel)) * GLASS_SLOPE;
+    }
+
+    /**
+     * Wo trifft ein Blickstrahl zuerst? Auf einem Panel oder sonst auf dem Boden.
+     * @return {x, y, z} oder null, wenn der Strahl nach oben geht
+     */
+    public float[] pick(float ox, float oy, float oz, float dx, float dy, float dz) {
+        if (dy >= -1e-4f) return null;
+        float top = rows * ROW_PITCH / 2f;
+        float highest = GLASS_HEIGHT + GLASS_HALF_DEPTH * GLASS_SLOPE;
+        float enter = Math.max(0, (highest - oy) / dy), ground = -oy / dy;
+        float za = oz + dz * enter, zb = oz + dz * ground;
+        int r0 = Math.max(0, (int) Math.floor((Math.min(za, zb) + top) / ROW_PITCH));
+        int r1 = Math.min(rows - 1, (int) Math.ceil((Math.max(za, zb) + top) / ROW_PITCH));
+        float best = ground;
+        float denominator = dy + GLASS_SLOPE * dz;
+        if (Math.abs(denominator) > 1e-5f) {
+            for (int r = r0; r <= r1; r++) {
+                float row = r * ROW_PITCH - top;
+                float t = (GLASS_HEIGHT - oy - GLASS_SLOPE * (oz - row)) / denominator;
+                if (t <= 0 || t >= best) continue;
+                float z = oz + dz * t;
+                if (Math.abs(z - row) <= GLASS_HALF_DEPTH && panelAt(ox + dx * t, z) >= 0) best = t;
+            }
+        }
+        return new float[] {ox + dx * best, oy + dy * best, oz + dz * best};
     }
 
     /** Nächstes schmutziges Panel oder -1. Sucht erst in der Nähe, dann überall. */

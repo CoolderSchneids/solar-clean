@@ -28,7 +28,7 @@ final class BalanceBot {
                 if (target < 0 || g.world().dirt(target) <= 0) target = g.world().nearestDirty(x, z);
                 tx = g.world().x(target);
                 tz = g.world().z(target);
-                reach = g.tool().reach;
+                reach = g.reach();
             }
             float distance = (float) Math.hypot(tx - x, tz - z);
             if (distance > reach) {
@@ -48,17 +48,27 @@ final class BalanceBot {
     }
 
     private void shop(Game g, double time) {
+        Upgrade unlock = null;
+        for (Tool tool : Tool.values()) {
+            if (!g.owns(tool)) {
+                unlock = Upgrade.unlockOf(tool);
+                break;
+            }
+        }
+        if (unlock != null && g.money() >= g.cost(unlock)) {
+            g.buy(unlock);
+            if (firstBuy < 0) firstBuy = time;
+            toolAt[g.tool().ordinal()] = time;
+            return;
+        }
+        // Auf das nächste Werkzeug sparen, wenn schon ein Drittel beisammen ist.
+        if (unlock != null && g.money() > g.cost(unlock) / 3) return;
         Upgrade best = null;
         for (Upgrade u : Upgrade.values()) {
-            if (g.level(u) < u.maxLevel && (best == null || g.cost(u) < g.cost(best))) best = u;
+            if (u.isUnlock() || (u.device.tool != null && u.device.tool != g.tool()) || g.level(u) >= u.maxLevel) continue;
+            if (best == null || g.cost(u) < g.cost(best)) best = u;
         }
-        if (g.money() >= g.cost(Upgrade.TOOL) && g.level(Upgrade.TOOL) < Upgrade.TOOL.maxLevel) best = Upgrade.TOOL;
-        // Auf das nächste Werkzeug sparen, wenn schon ein Drittel beisammen ist.
-        else if (g.level(Upgrade.TOOL) < Upgrade.TOOL.maxLevel && g.money() > g.cost(Upgrade.TOOL) / 3) return;
-        if (best != null && g.buy(best)) {
-            if (firstBuy < 0) firstBuy = time;
-            if (best == Upgrade.TOOL) toolAt[g.level(Upgrade.TOOL)] = time;
-        }
+        if (best != null && g.buy(best) && firstBuy < 0) firstBuy = time;
     }
 
     String report() {

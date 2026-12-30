@@ -34,12 +34,12 @@ final class Particles implements Disposable {
     }
 
     /** Strahl von der Düse in einem Bogen auf den Zielkreis. */
-    void spray(Vector3 from, float tx, float tz, float spread, int count) {
+    void spray(Vector3 from, float tx, float ty, float tz, float spread, int count) {
         for (int k = 0; k < count; k++) {
             float angle = MathUtils.random(MathUtils.PI2), r = spread * (float) Math.sqrt(MathUtils.random());
             float x = tx + MathUtils.cos(angle) * r, z = tz + MathUtils.sin(angle) * r;
             float t = 0.28f + MathUtils.random(0.07f);
-            add(from.x, from.y, from.z, (x - from.x) / t, (1.1f - from.y) / t + GRAVITY * t / 2, (z - from.z) / t,
+            add(from.x, from.y, from.z, (x - from.x) / t, (ty - from.y) / t + GRAVITY * t / 2, (z - from.z) / t,
                     t, 0.045f + MathUtils.random(0.04f));
         }
     }

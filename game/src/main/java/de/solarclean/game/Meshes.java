@@ -297,14 +297,10 @@ final class Meshes {
         return mesh;
     }
 
-    /** Ziel-Ring mit Radius 1 am Boden. */
-    static Mesh ring() {
+    /** Senkrechte Markierung, die von weitem den Kartenpunkt zeigt. */
+    static Mesh beacon() {
         Boxes b = new Boxes();
-        Color c = new Color(0.6f, 0.9f, 1f, 1);
-        for (int i = 0; i < 72; i++) {
-            float a = (float) (i * Math.PI * 2 / 72);
-            b.box((float) Math.cos(a), 0, (float) Math.sin(a), 0.045f, 0.02f, 0.045f, c);
-        }
+        b.box(0, 30, 0, 0.25f, 30, 0.25f, new Color(1f, 0.85f, 0.25f, 0.55f));
         return b.build();
     }
 

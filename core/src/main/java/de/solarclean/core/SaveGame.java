@@ -11,7 +11,7 @@ import java.util.zip.GZIPOutputStream;
 /** Speichert und lädt den Spielstand (komprimiert, mit Kennung und Version). */
 public final class SaveGame {
     private static final int MAGIC = 0x534F4C43; // "SOLC"
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
 
     private SaveGame() { }
 
@@ -30,6 +30,7 @@ public final class SaveGame {
             out.writeUTF(u.name());
             out.writeInt(g.level(u));
         }
+        out.writeUTF(g.equipped.name());
         out.writeInt(g.pigeonString);
         out.writeFloat(g.pigeonTime);
         out.writeFloat(g.pigeonCooldown);
@@ -44,19 +45,42 @@ public final class SaveGame {
         zip.finish();
     }
 
+    /** Stände aus dem ersten Prototyp hatten gemeinsame Upgrades für alle Werkzeuge. */
+    private static void readFirstVersionUpgrades(DataInputStream in, Game g) throws IOException {
+        java.util.Map<String, Integer> old = new java.util.HashMap<>();
+        for (int n = in.readInt(); n > 0; n--) old.put(in.readUTF(), in.readInt());
+        Tool[] tools = Tool.values();
+        int tool = Math.max(0, Math.min(tools.length - 1, old.getOrDefault("TOOL", 0)));
+        for (int t = 1; t <= tool; t++) g.setLevel(Upgrade.unlockOf(tools[t]), 1);
+        g.equip(tools[tool]);
+        Upgrade[] power = {Upgrade.BOTTLE_PUMP, Upgrade.CAN_SPOUT, Upgrade.HOSE_PRESSURE, Upgrade.WASHER_PUMP};
+        Upgrade[] radius = {Upgrade.BOTTLE_CONE, Upgrade.CAN_ROSE, Upgrade.HOSE_FAN, Upgrade.WASHER_SURFACE};
+        g.setLevel(power[tool], old.getOrDefault("PRESSURE", 0));
+        g.setLevel(radius[tool], old.getOrDefault("NOZZLE", 0));
+        for (Upgrade u : new Upgrade[] {Upgrade.TANK, Upgrade.BOOTS, Upgrade.CHAIN, Upgrade.TARIFF, Upgrade.DRONE}) {
+            g.setLevel(u, old.getOrDefault(u.name(), 0));
+        }
+    }
+
     /** @throws IOException bei fremden, abgeschnittenen oder kaputten Dateien */
     public static Game read(InputStream source) throws IOException {
         try {
             DataInputStream in = new DataInputStream(new GZIPInputStream(source));
             if (in.readInt() != MAGIC) throw new IOException("Keine Solar-Clean-Speicherdatei");
-            if (in.readInt() != VERSION) throw new IOException("Unbekannte Speicherversion");
+            int version = in.readInt();
+            if (version < 1 || version > VERSION) throw new IOException("Unbekannte Speicherversion");
             WorldSize size = WorldSize.valueOf(in.readUTF());
             Game g = new Game(size, in.readLong());
             g.money = in.readDouble();
             float water = in.readFloat();
-            for (int n = in.readInt(); n > 0; n--) {
-                Upgrade u = Upgrade.valueOf(in.readUTF());
-                g.setLevel(u, in.readInt());
+            if (version == 1) {
+                readFirstVersionUpgrades(in, g);
+            } else {
+                for (int n = in.readInt(); n > 0; n--) {
+                    Upgrade u = Upgrade.valueOf(in.readUTF());
+                    g.setLevel(u, in.readInt());
+                }
+                g.equip(Tool.valueOf(in.readUTF()));
             }
             g.water = Math.max(0, Math.min(g.tankCapacity(), water));
             g.pigeonString = in.readInt();

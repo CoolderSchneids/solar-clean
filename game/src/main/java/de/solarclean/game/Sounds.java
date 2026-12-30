@@ -25,6 +25,7 @@ final class Sounds implements Disposable {
     private final List<Sound> all = new ArrayList<>();
     private final Sound spray, ding, chime, buy, coo, step;
     boolean on = true;
+    float volume = 0.8f;
     private boolean spraying;
     private float sinceDing = 1, comboTime;
     private int combo;
@@ -113,7 +114,7 @@ final class Sounds implements Disposable {
         now = now && on;
         if (now == spraying) return;
         spraying = now;
-        if (now) spray.loop(0.35f);
+        if (now) spray.loop(0.35f * volume);
         else spray.stop();
     }
 
@@ -122,7 +123,7 @@ final class Sounds implements Disposable {
         if (!on || sinceDing < 0.07f) return;
         sinceDing = 0;
         comboTime = 1.2f;
-        ding.play(0.4f, 1f + Math.min(16, combo++) * 0.045f, 0);
+        ding.play(0.4f * volume, 1f + Math.min(16, combo++) * 0.045f, 0);
     }
 
     void stringDone() { play(chime, 0.6f); }
@@ -130,8 +131,8 @@ final class Sounds implements Disposable {
     void pigeon() { play(coo, 0.8f); }
     void step() { play(step, 0.25f); }
 
-    private void play(Sound sound, float volume) {
-        if (on) sound.play(volume);
+    private void play(Sound sound, float loudness) {
+        if (on) sound.play(loudness * this.volume);
     }
 
     @Override

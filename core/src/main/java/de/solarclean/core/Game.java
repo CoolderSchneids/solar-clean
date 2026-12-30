@@ -16,7 +16,7 @@ public final class Game {
     private static final double PASSIVE_PER_PANEL = 0.001;
     private static final double PIGEON_REWARD = 5;
     private static final float DRONE_SPEED = 9f;
-    private static final float DRONE_POWER = 0.4f;
+    private static final float DRONE_POWER = 0.8f;
 
     /** Ereignisse für Effekte und Sounds. */
     public interface Listener {
@@ -56,6 +56,7 @@ public final class Game {
     final ArrayDeque<Wave> waves = new ArrayDeque<>();
     private final Random random;
     private Listener listener = new Listener() { };
+    Tool equipped = Tool.SPRAY_BOTTLE;
     double money;
     float water;
     int pigeonString = -1;
@@ -88,21 +89,109 @@ public final class Game {
 
     public double cost(Upgrade u) { return u.base * Math.pow(u.growth, level(u)); }
 
+    public boolean owns(Tool tool) {
+        Upgrade unlock = Upgrade.unlockOf(tool);
+        return unlock == null || level(unlock) > 0;
+    }
+
+    /** Upgrades eines Werkzeugs gibt es erst, wenn man es besitzt; Werkzeuge kommen der Reihe nach. */
+    public boolean available(Upgrade u) {
+        Tool tool = u.device.tool;
+        if (tool == null) return true;
+        return u.isUnlock() ? owns(Tool.values()[tool.ordinal() - 1]) : owns(tool);
+    }
+
     public boolean buy(Upgrade u) {
         double price = cost(u);
-        if (level(u) >= u.maxLevel || money < price) return false;
+        if (!available(u) || level(u) >= u.maxLevel || money < price) return false;
         money -= price;
         levels[u.ordinal()]++;
+        if (u.isUnlock()) equipped = u.device.tool;
         return true;
     }
 
-    public Tool tool() { return Tool.values()[level(Upgrade.TOOL)]; }
-    public float power() { return (float) (tool().power * Math.pow(1.15, level(Upgrade.PRESSURE))); }
-    public float radius() { return tool().radius * (1f + 0.08f * level(Upgrade.NOZZLE)); }
-    public float tankCapacity() { return (float) (20 * Math.pow(1.35, level(Upgrade.TANK))); }
-    public float speed() { return 4f + 0.4f * level(Upgrade.BOOTS); }
-    private double value() { return Math.pow(1.15, level(Upgrade.TARIFF)); }
-    private float waveStrength() { return 0.1f + 0.05f * level(Upgrade.CHAIN); }
+    public boolean equip(Tool tool) {
+        if (!owns(tool)) return false;
+        equipped = tool;
+        return true;
+    }
+
+    public Tool tool() { return equipped; }
+
+    /**
+     * Der Wert, den ein Upgrade auf einer bestimmten Stufe liefert, in der Einheit der jeweiligen Anzeige
+     * (Kraft/s, Meter, Liter, Sekunden, Prozent, Stückzahl). Regeln und Menü benutzen dieselbe Formel.
+     */
+    public double effect(Upgrade u, int level) {
+        Tool tool = u.device.tool;
+        return switch (u) {
+            case BOTTLE_PUMP, CAN_SPOUT, HOSE_PRESSURE, WASHER_PUMP -> tool.power * Math.pow(1.15, level);
+            case BOTTLE_CONE, CAN_ROSE, HOSE_FAN, WASHER_SURFACE -> tool.radius * (1 + 0.08 * level);
+            case CAN_ARM, HOSE_REEL, WASHER_LANCE -> tool.reach + 0.5 * level;
+            case BOTTLE_VALVE -> tool.flow * (1 - 0.07 * level);
+            case CAN_UNLOCK, HOSE_UNLOCK, WASHER_UNLOCK, DRONE -> level;
+            case WASHER_FOAM -> 20 * level;
+            case DRONE_ROTOR -> DRONE_SPEED * (1 + 0.12 * level);
+            case DRONE_NOZZLE -> DRONE_POWER * Math.pow(1.2, level);
+            case DRONE_BOOM -> 1 + level;
+            case BOOTS -> 4 + 0.4 * level;
+            case TANK -> 20 * Math.pow(1.35, level);
+            case COUPLING -> 3 / (1 + 0.25 * level);
+            case TARIFF -> 100 * Math.pow(1.15, level);
+            case CHAIN -> 0.1 + 0.05 * level;
+            case BONUS -> 5 * (1 + 0.5 * level);
+        };
+    }
+
+    private float effect(Upgrade u) { return (float) effect(u, level(u)); }
+
+    public float power() { return power(equipped); }
+
+    public float power(Tool tool) {
+        return effect(switch (tool) {
+            case SPRAY_BOTTLE -> Upgrade.BOTTLE_PUMP;
+            case WATERING_CAN -> Upgrade.CAN_SPOUT;
+            case HOSE -> Upgrade.HOSE_PRESSURE;
+            case PRESSURE_WASHER -> Upgrade.WASHER_PUMP;
+        });
+    }
+
+    public float radius() { return radius(equipped); }
+
+    public float radius(Tool tool) {
+        return effect(switch (tool) {
+            case SPRAY_BOTTLE -> Upgrade.BOTTLE_CONE;
+            case WATERING_CAN -> Upgrade.CAN_ROSE;
+            case HOSE -> Upgrade.HOSE_FAN;
+            case PRESSURE_WASHER -> Upgrade.WASHER_SURFACE;
+        });
+    }
+
+    public float reach() { return reach(equipped); }
+
+    public float reach(Tool tool) {
+        return switch (tool) {
+            case SPRAY_BOTTLE -> tool.reach;
+            case WATERING_CAN -> effect(Upgrade.CAN_ARM);
+            case HOSE -> effect(Upgrade.HOSE_REEL);
+            case PRESSURE_WASHER -> effect(Upgrade.WASHER_LANCE);
+        };
+    }
+
+    /** Wasserverbrauch in Litern je Sekunde. */
+    public float flow(Tool tool) {
+        return tool == Tool.SPRAY_BOTTLE ? effect(Upgrade.BOTTLE_VALVE) : tool.flow;
+    }
+
+    public float tankCapacity() { return effect(Upgrade.TANK); }
+    public float speed() { return effect(Upgrade.BOOTS); }
+    public float refillSeconds() { return effect(Upgrade.COUPLING); }
+    public double value() { return effect(Upgrade.TARIFF, level(Upgrade.TARIFF)) / 100; }
+    public float waveStrength() { return effect(Upgrade.CHAIN); }
+    public double stringBonus() { return effect(Upgrade.BONUS, level(Upgrade.BONUS)); }
+    public float droneSpeed() { return effect(Upgrade.DRONE_ROTOR); }
+    public float dronePower() { return effect(Upgrade.DRONE_NOZZLE); }
+    public int droneWidth() { return 1 + level(Upgrade.DRONE_BOOM); }
 
     /** Hydranten stehen im Raster, immer mitten auf einem Weg (nie in einer Panelreihe). */
     public float hydrantX(float x) {
@@ -120,16 +209,20 @@ public final class Game {
     /** Wasserstrahl auf den Zielpunkt. */
     public void spray(float x, float z, float dt) {
         if (water <= 0 || dt <= 0) return;
-        float flow = tool().flow;
+        float flow = flow(equipped);
         float usable = Math.min(dt, water / flow);
         water = usable < dt ? 0 : Math.max(0, water - flow * usable);
         float radius = radius(), strength = power() * usable;
-        world.forEachInRadius(x, z, radius, (i, d) -> clean(i, strength * (1f - 0.5f * d / radius)));
+        float foam = equipped == Tool.PRESSURE_WASHER ? 0.2f * level(Upgrade.WASHER_FOAM) : 0;
+        world.forEachTouching(x, z, radius, (i, d) -> {
+            boolean hard = world.type(i) == DirtType.MUD || world.type(i) == DirtType.LIMESCALE;
+            clean(i, strength * (1f - 0.5f * d / radius) * (hard ? 1 + foam : 1));
+        });
     }
 
-    /** Am Hydranten auffüllen: in drei Sekunden voll. */
+    /** Am Hydranten auffüllen. */
     public void refill(float dt) {
-        water = Math.min(tankCapacity(), water + tankCapacity() * dt / 3f);
+        water = Math.min(tankCapacity(), water + tankCapacity() * dt / refillSeconds());
     }
 
     public void cleanString(int string) {
@@ -149,7 +242,7 @@ public final class Game {
             pigeonString = -1;
         } else if (!bonusPaid[string]) {
             bonusPaid[string] = true;
-            money += 5 * reward;
+            money += stringBonus() * reward;
             waves.add(new Wave(string, WAVE_DELAY));
             listener.stringCompleted(string);
         }
@@ -191,7 +284,7 @@ public final class Game {
         int panel = d.string * World.STRING_LENGTH;
         while (world.dirt(panel) <= 0) panel++;
         float dx = world.x(panel) - d.x, dz = world.z(panel) - d.z;
-        float distance = (float) Math.hypot(dx, dz), step = DRONE_SPEED * dt;
+        float distance = (float) Math.hypot(dx, dz), step = droneSpeed() * dt;
         if (distance > step) {
             d.x += dx / distance * step;
             d.z += dz / distance * step;
@@ -201,7 +294,14 @@ public final class Game {
         d.z = world.z(panel);
         d.spraying = true;
         int string = d.string;
-        clean(panel, power() * DRONE_POWER * dt);
+        float amount = dronePower() * dt;
+        // Der Sprühbalken nimmt die nächsten schmutzigen Panels des Strangs gleich mit.
+        int left = droneWidth();
+        for (int i = panel; i < (string + 1) * World.STRING_LENGTH && left > 0; i++) {
+            if (world.dirt(i) <= 0) continue;
+            clean(i, amount);
+            left--;
+        }
         listener.stringChanged(string);
     }
 

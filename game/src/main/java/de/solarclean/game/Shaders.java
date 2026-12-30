@@ -111,6 +111,21 @@ final class Shaders {
             }
             """;
 
+    /** Zielkreis, senkrecht auf alles darunter projiziert: genau das, was der Strahl trifft. */
+    private static final String AIM = """
+            uniform vec4 u_aim; // x, z, Radius, Zustand (0 aus, 1 in Reichweite, 2 am Anschlag)
+            vec3 aim(vec3 color, vec3 world) {
+                if (u_aim.w < 0.5) return color;
+                float d = distance(world.xz, u_aim.xy);
+                float soft = max(fwidth(d), 0.012);
+                vec3 tone = u_aim.w < 1.5 ? vec3(0.55, 0.95, 1.0) : vec3(1.0, 0.72, 0.25);
+                float inside = 1.0 - smoothstep(u_aim.z - soft, u_aim.z + soft, d);
+                color = mix(color, tone, inside * 0.14);
+                float ring = 1.0 - smoothstep(0.035, 0.035 + soft, abs(d - u_aim.z));
+                return mix(color, tone, ring * 0.95);
+            }
+            """;
+
     private static final String PANEL_VERTEX = """
             attribute vec3 a_position;
             attribute vec3 a_normal;
@@ -196,7 +211,7 @@ final class Shaders {
                     if (v_dirt <= 0.0) color += vec3(0.5, 0.65, 0.8) * smoothstep(0.985, 1.0, sweep);
                 }
                 color += vec3(1.0, 0.85, 0.3) * v_glow;
-                gl_FragColor = vec4(fog(color, v_world, u_range), 1.0);
+                gl_FragColor = vec4(aim(fog(color, v_world, u_range), v_world), 1.0);
             }
             """;
 
@@ -250,7 +265,9 @@ final class Shaders {
                     float rim = pow(1.0 - max(dot(n, normalize(u_eye - v_world)), 0.0), 3.0);
                     lit += vec3(0.20, 0.24, 0.30) * rim * step(0.99, v_color.a);
                 }
-                gl_FragColor = vec4(fog(lit, v_world, u_range), v_color.a);
+                vec3 result = fog(lit, v_world, u_range);
+                if (u_ground > 0.5) result = aim(result, v_world);
+                gl_FragColor = vec4(result, v_color.a);
             }
             """;
 
@@ -268,8 +285,8 @@ final class Shaders {
             """;
 
     static ShaderProgram sky() { return compile(SKY_VERTEX, LIGHT + SKY_FRAGMENT); }
-    static ShaderProgram panel() { return compile(PANEL_VERTEX, LIGHT + PANEL_FRAGMENT); }
-    static ShaderProgram solid() { return compile(SOLID_VERTEX, LIGHT + SOLID_FRAGMENT); }
+    static ShaderProgram panel() { return compile(PANEL_VERTEX, LIGHT + AIM + PANEL_FRAGMENT); }
+    static ShaderProgram solid() { return compile(SOLID_VERTEX, LIGHT + AIM + SOLID_FRAGMENT); }
     static ShaderProgram drop() { return compile(DROP_VERTEX, DROP_FRAGMENT); }
 
     private static ShaderProgram compile(String vertex, String fragment) {

@@ -7,6 +7,7 @@ import com.badlogic.gdx.graphics.Mesh;
 import com.badlogic.gdx.graphics.VertexAttribute;
 import com.badlogic.gdx.graphics.VertexAttributes.Usage;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
+import com.badlogic.gdx.math.Vector4;
 import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.utils.Disposable;
 import de.solarclean.core.World;
@@ -103,12 +104,13 @@ final class ParkRenderer implements Disposable {
         chunk.changed = false;
     }
 
-    void render(Camera camera, float range, boolean shadows, float time) {
+    void render(Camera camera, float range, boolean shadows, float time, Vector4 aim) {
         shader.bind();
         shader.setUniformMatrix("u_viewProj", camera.combined);
         shader.setUniformf("u_eye", camera.position);
         shader.setUniformf("u_range", range);
         shader.setUniformf("u_time", time);
+        shader.setUniformf("u_aim", aim.x, aim.y, aim.z, aim.w);
         int uploads = 0;
         for (Chunk chunk : chunks) {
             float distance = chunk.center.dst(camera.position);

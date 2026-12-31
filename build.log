@@ -1,0 +1,28 @@
+erstes Upgrade nach 80 s, WATERING_CAN 7 min, HOSE 21 min, PRESSURE_WASHER 42 min, sauber je 10 min: [36, 420, 1432, 3056, 6368, 23450]
+32 passed, 0 failed
+
+Welcome to Gradle 8.10.2!
+
+Here are the highlights of this release:
+ - Support for Java 23
+ - Faster configuration cache
+ - Better configuration cache reports
+
+For more details see https://docs.gradle.org/8.10.2/release-notes.html
+
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.10.2/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :core:compileJava
+> Task :core:processResources NO-SOURCE
+> Task :core:classes
+> Task :core:jar
+> Task :game:compileJava
+> Task :game:processResources
+> Task :game:classes
+> Task :game:jar
+> Task :game:startScripts
+> Task :game:installDist
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1798704476941.json
+
+BUILD SUCCESSFUL in 12s
+7 actionable tasks: 7 executed

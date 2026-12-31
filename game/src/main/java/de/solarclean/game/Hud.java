@@ -55,7 +55,7 @@ final class Hud implements Disposable {
         for (int y = 0; y < 256; y++) {
             for (int x = 0; x < 256; x++) {
                 float d = (float) Math.hypot(x - 127.5f, y - 127.5f);
-                float edge = Math.max(0, Math.min(1, 7 - Math.abs(d - 119)));
+                float edge = Math.max(0, Math.min(1, 3 - Math.abs(d - 119)));
                 float alpha = d < 119 ? Math.max(edge, 0.14f) : edge;
                 circle.drawPixel(x, y, 0xffffff00 | (int) (alpha * 255));
             }

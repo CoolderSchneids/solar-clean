@@ -24,7 +24,7 @@ public final class Game {
     /** Aus dieser Entfernung kann man ein Panel zum Putzen auswählen. */
     public static final float SELECT_REACH = 7f;
     /** Pinselradius im Großformat = Strahlradius des Werkzeugs mal diesem Wert. */
-    public static final float BRUSH_SCALE = 0.32f;
+    public static final float BRUSH_SCALE = 0.285f;
     private static final float SCRUB_RATE = 8f;
     /** Ab diesem Rest (Anteil der Härte) gilt ein Panel als sauber. */
     private static final float DONE_SHARE = 0.04f;

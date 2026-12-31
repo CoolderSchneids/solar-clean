@@ -390,7 +390,7 @@ final class Ui {
         hud.image(view.texture(), px, py, pw, ph);
         for (int i = 0; i < view.drops.length; i += 5) {
             if (view.drops[i + 4] <= 0) continue;
-            hud.box(px + view.drops[i] * pw - 3, py + (1 - view.drops[i + 1]) * ph - 3, 6, 6,
+            hud.box(px + view.drops[i] * pw - 2, py + (1 - view.drops[i + 1]) * ph - 3, 4, 7,
                     new Color(0.80f, 0.93f, 1f, 0.9f));
         }
 
@@ -400,7 +400,7 @@ final class Ui {
         hud.text(lx + 16, py + ph - 14, Size.LARGE, GOLD, "€ " + texts.number(g.money()));
         hud.text(lx + 16, py + ph - 60, Size.SMALL, Color.WHITE, texts.tool(g.tool()));
         waterBar(lx + 16, py + ph - 118, side - 32);
-        hud.text(lx + 16, py + ph - 140, Size.SMALL, SOFT, t("Am Hydranten: 0,20 € je l", "At hydrants: €0.20 per l"));
+        hud.text(lx + 16, py + ph - 140, Size.SMALL, SOFT, t("Am Hydranten: 0,20 €/Liter", "At hydrants: €0.20 per litre"));
 
         // Rechts: mitgeputzte Panels und Zurück
         float rx = px + pw + 36;

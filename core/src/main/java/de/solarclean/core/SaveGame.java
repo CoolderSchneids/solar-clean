@@ -45,6 +45,16 @@ public final class SaveGame {
         zip.finish();
     }
 
+    /** Aus den Reichweiten-Upgrades sind "mehr Panels gleichzeitig" geworden. */
+    private static String renamed(String upgrade) {
+        return switch (upgrade) {
+            case "CAN_ARM" -> "CAN_RACK";
+            case "HOSE_REEL" -> "HOSE_RACK";
+            case "WASHER_LANCE" -> "WASHER_RACK";
+            default -> upgrade;
+        };
+    }
+
     /** Stände aus dem ersten Prototyp hatten gemeinsame Upgrades für alle Werkzeuge. */
     private static void readFirstVersionUpgrades(DataInputStream in, Game g) throws IOException {
         java.util.Map<String, Integer> old = new java.util.HashMap<>();
@@ -77,7 +87,7 @@ public final class SaveGame {
                 readFirstVersionUpgrades(in, g);
             } else {
                 for (int n = in.readInt(); n > 0; n--) {
-                    Upgrade u = Upgrade.valueOf(in.readUTF());
+                    Upgrade u = Upgrade.valueOf(renamed(in.readUTF()));
                     g.setLevel(u, in.readInt());
                 }
                 g.equip(Tool.valueOf(in.readUTF()));

@@ -16,6 +16,7 @@ final class Settings {
     boolean sound = true;
     int volume = 80; // Prozent
     boolean fullscreen;
+    boolean firstPerson;
 
     private final Path file;
 
@@ -31,6 +32,7 @@ final class Settings {
             sound = Boolean.parseBoolean(p.getProperty("sound", "true"));
             volume = Math.clamp(Integer.parseInt(p.getProperty("volume", "80")), 0, 100);
             fullscreen = Boolean.parseBoolean(p.getProperty("fullscreen", "false"));
+            firstPerson = Boolean.parseBoolean(p.getProperty("firstPerson", "false"));
         } catch (IOException | IllegalArgumentException e) {
             // Kaputte Einstellungen sind kein Drama: Standardwerte benutzen.
         }
@@ -44,6 +46,7 @@ final class Settings {
         p.setProperty("sound", Boolean.toString(sound));
         p.setProperty("volume", Integer.toString(volume));
         p.setProperty("fullscreen", Boolean.toString(fullscreen));
+        p.setProperty("firstPerson", Boolean.toString(firstPerson));
         try {
             Files.createDirectories(file.toAbsolutePath().getParent());
             try (Writer out = Files.newBufferedWriter(file)) {

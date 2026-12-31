@@ -3,7 +3,9 @@ package de.solarclean.core;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 /** Spielzustand und Regeln. Die Darstellung ruft spray/refill/update pro Frame auf. */
@@ -14,7 +16,19 @@ public final class Game {
     static final float PIGEON_INTERVAL = 240f;
     private static final float WAVE_DELAY = 0.4f;
     private static final double PASSIVE_PER_PANEL = 0.001;
-    private static final double PIGEON_REWARD = 5;
+    /** Geld je sauberes Panel = Härte des Drecks mal diesem Wert. */
+    private static final double REWARD = 4;
+    public static final double WATER_PRICE = 0.2; // Euro je Liter
+    /** Ohne Geld füllt der Hydrant trotzdem bis zu diesem Anteil, damit niemand feststeckt. */
+    public static final float EMERGENCY_FILL = 0.25f;
+    /** Aus dieser Entfernung kann man ein Panel zum Putzen auswählen. */
+    public static final float SELECT_REACH = 7f;
+    /** Pinselradius im Großformat = Strahlradius des Werkzeugs mal diesem Wert. */
+    public static final float BRUSH_SCALE = 0.32f;
+    private static final float SCRUB_RATE = 8f;
+    /** Ab diesem Rest (Anteil der Härte) gilt ein Panel als sauber. */
+    private static final float DONE_SHARE = 0.04f;
+    private static final double PIGEON_REWARD = 4;
     private static final float DRONE_SPEED = 9f;
     private static final float DRONE_POWER = 0.8f;
 
@@ -41,7 +55,7 @@ public final class Game {
     public static final class Drone {
         float x, z, wait;
         int string = -1;
-        boolean spraying;
+        boolean spraying, backwards;
 
         public float x() { return x; }
         public float z() { return z; }
@@ -50,6 +64,8 @@ public final class Game {
     }
 
     private final List<Drone> drones = new ArrayList<>();
+    /** Angefangene Panels behalten ihr Fleckenmuster, solange das Spiel läuft. */
+    private final Map<Integer, float[]> masks = new HashMap<>();
     private final World world;
     private final int[] levels = new int[Upgrade.values().length];
     final boolean[] bonusPaid;
@@ -127,8 +143,8 @@ public final class Game {
         return switch (u) {
             case BOTTLE_PUMP, CAN_SPOUT, HOSE_PRESSURE, WASHER_PUMP -> tool.power * Math.pow(1.15, level);
             case BOTTLE_CONE, CAN_ROSE, HOSE_FAN, WASHER_SURFACE -> tool.radius * (1 + 0.08 * level);
-            case CAN_ARM, HOSE_REEL, WASHER_LANCE -> tool.reach + 0.5 * level;
-            case BOTTLE_VALVE -> tool.flow * (1 - 0.07 * level);
+            case CAN_RACK, HOSE_RACK, WASHER_RACK -> tool.panels + level;
+            case BOTTLE_VALVE -> tool.liters * (1 - 0.07 * level);
             case CAN_UNLOCK, HOSE_UNLOCK, WASHER_UNLOCK, DRONE -> level;
             case WASHER_FOAM -> 20 * level;
             case DRONE_ROTOR -> DRONE_SPEED * (1 + 0.12 * level);
@@ -167,20 +183,22 @@ public final class Game {
         });
     }
 
-    public float reach() { return reach(equipped); }
-
-    public float reach(Tool tool) {
-        return switch (tool) {
-            case SPRAY_BOTTLE -> tool.reach;
-            case WATERING_CAN -> effect(Upgrade.CAN_ARM);
-            case HOSE -> effect(Upgrade.HOSE_REEL);
-            case PRESSURE_WASHER -> effect(Upgrade.WASHER_LANCE);
+    /** Wie viele Panels beim Schrubben gleichzeitig sauber werden. */
+    public int panelsAtOnce() {
+        return switch (equipped) {
+            case SPRAY_BOTTLE -> equipped.panels;
+            case WATERING_CAN -> (int) effect(Upgrade.CAN_RACK);
+            case HOSE -> (int) effect(Upgrade.HOSE_RACK);
+            case PRESSURE_WASHER -> (int) effect(Upgrade.WASHER_RACK);
         };
     }
 
-    /** Wasserverbrauch in Litern je Sekunde. */
-    public float flow(Tool tool) {
-        return tool == Tool.SPRAY_BOTTLE ? effect(Upgrade.BOTTLE_VALVE) : tool.flow;
+    /** Pinselradius im Großformat in Metern. */
+    public float brush() { return radius() * BRUSH_SCALE; }
+
+    /** Wasserverbrauch in Litern je entfernter Dreckeinheit. */
+    public float litersPerDirt(Tool tool) {
+        return tool == Tool.SPRAY_BOTTLE ? effect(Upgrade.BOTTLE_VALVE) : tool.liters;
     }
 
     public float tankCapacity() { return effect(Upgrade.TANK); }
@@ -193,36 +211,149 @@ public final class Game {
     public float dronePower() { return effect(Upgrade.DRONE_NOZZLE); }
     public int droneWidth() { return 1 + level(Upgrade.DRONE_BOOM); }
 
-    /** Hydranten stehen im Raster, immer mitten auf einem Weg (nie in einer Panelreihe). */
+    /** Hydranten stehen im Raster, immer mitten auf einem Weg (nie in einer Panelreihe) und im Zaun. */
     public float hydrantX(float x) {
-        return Math.round(x / HYDRANT_SPACING) * HYDRANT_SPACING;
+        float grid = Math.round(x / HYDRANT_SPACING) * HYDRANT_SPACING;
+        return Math.max(world.fenceMinX() + 2, Math.min(world.fenceMaxX() - 2, grid));
     }
 
     public float hydrantZ(float z) {
-        return world.laneZ(Math.round(z / HYDRANT_SPACING) * HYDRANT_SPACING);
+        float grid = Math.round(z / HYDRANT_SPACING) * HYDRANT_SPACING;
+        return world.laneZ(Math.max(world.fenceMinZ() + 3, Math.min(world.fenceMaxZ() - 3, grid)));
     }
 
     public boolean nearHydrant(float x, float z) {
         return Math.hypot(x - hydrantX(x), z - hydrantZ(z)) <= HYDRANT_RADIUS;
     }
 
-    /** Wasserstrahl auf den Zielpunkt. */
-    public void spray(float x, float z, float dt) {
-        if (water <= 0 || dt <= 0) return;
-        float flow = flow(equipped);
-        float usable = Math.min(dt, water / flow);
-        water = usable < dt ? 0 : Math.max(0, water - flow * usable);
-        float radius = radius(), strength = power() * usable;
-        float foam = equipped == Tool.PRESSURE_WASHER ? 0.2f * level(Upgrade.WASHER_FOAM) : 0;
-        world.forEachTouching(x, z, radius, (i, d) -> {
-            boolean hard = world.type(i) == DirtType.MUD || world.type(i) == DirtType.LIMESCALE;
-            clean(i, strength * (1f - 0.5f * d / radius) * (hard ? 1 + foam : 1));
-        });
+    /** Ein schmutziges Panel zum Putzen öffnen; null, wenn es schon sauber ist. */
+    public CloseUp open(int panel) {
+        float dirt = world.dirt(panel);
+        if (dirt <= 0) return null;
+        float[] cells = masks.computeIfAbsent(panel, p -> spots(p, dirt));
+        CloseUp view = new CloseUp(panel, helpers(panel, panelsAtOnce() - 1), cells);
+        sync(view);
+        return view;
     }
 
-    /** Am Hydranten auffüllen. */
-    public void refill(float dt) {
-        water = Math.min(tankCapacity(), water + tankCapacity() * dt / refillSeconds());
+    /** Ungleichmäßig verteilter Dreck, dessen Mittelwert genau dem Panel entspricht. */
+    private float[] spots(int panel, float dirt) {
+        Random noise = new Random(world.seed() * 31 + panel);
+        int columns = CloseUp.COLUMNS, rows = CloseUp.ROWS;
+        float[] coarse = new float[7 * 11];
+        for (int i = 0; i < coarse.length; i++) coarse[i] = noise.nextFloat();
+        float[] cells = new float[columns * rows];
+        double sum = 0;
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < columns; c++) {
+                float x = c * 5.999f / columns, y = r * 9.999f / rows;
+                int i = (int) x, j = (int) y;
+                float fx = x - i, fy = y - j;
+                float top = coarse[j * 7 + i] * (1 - fx) + coarse[j * 7 + i + 1] * fx;
+                float bottom = coarse[(j + 1) * 7 + i] * (1 - fx) + coarse[(j + 1) * 7 + i + 1] * fx;
+                float value = 0.4f + 1.2f * (top * (1 - fy) + bottom * fy);
+                cells[r * columns + c] = value;
+                sum += value;
+            }
+        }
+        float scale = (float) (dirt * cells.length / sum);
+        for (int i = 0; i < cells.length; i++) cells[i] *= scale;
+        return cells;
+    }
+
+    /** Die nächsten schmutzigen Panels in derselben Reihe, abwechselnd rechts und links. */
+    private int[] helpers(int panel, int count) {
+        int row = world.stringOf(panel) / world.columns();
+        int first = row * world.columns() * World.STRING_LENGTH;
+        int end = Math.min(world.panelCount(), first + world.columns() * World.STRING_LENGTH);
+        int[] found = new int[Math.max(0, count)];
+        int n = 0;
+        for (int step = 1; n < found.length && (panel + step < end || panel - step >= first); step++) {
+            if (panel + step < end && world.dirt(panel + step) > 0) found[n++] = panel + step;
+            if (n < found.length && panel - step >= first && world.dirt(panel - step) > 0) found[n++] = panel - step;
+        }
+        return java.util.Arrays.copyOf(found, n);
+    }
+
+    /** Haben Drohnen oder Wellen inzwischen mitgeputzt, das Fleckenmuster entsprechend ausdünnen. */
+    private void sync(CloseUp view) {
+        float mean = view.mean(), dirt = world.dirt(view.panel);
+        if (mean <= 0 || Math.abs(dirt - mean) < 1e-4f) return;
+        float factor = dirt / mean;
+        for (int i = 0; i < view.cells.length; i++) view.cells[i] *= factor;
+    }
+
+    /**
+     * Schrubben an der Stelle (u, v) des Panels, je 0 bis 1 von links oben.
+     * Wasser wird nur verbraucht, soweit dabei wirklich Dreck abgeht.
+     * @return entfernter Dreck des Hauptpanels
+     */
+    public float scrub(CloseUp view, float u, float v, float dt) {
+        int panel = view.panel;
+        if (dt <= 0 || water <= 0 || world.dirt(panel) <= 0) return 0;
+        sync(view);
+        float cx = u * CloseUp.WIDTH, cy = v * CloseUp.HEIGHT, radius = brush();
+        DirtType type = world.type(panel);
+        float foam = equipped == Tool.PRESSURE_WASHER && (type == DirtType.MUD || type == DirtType.LIMESCALE)
+                ? 0.2f * level(Upgrade.WASHER_FOAM) : 0;
+        float strength = power() * SCRUB_RATE * dt * (1 + foam);
+        float[] take = new float[view.cells.length];
+        double total = 0;
+        for (int r = 0; r < CloseUp.ROWS; r++) {
+            float y = (r + 0.5f) * CloseUp.HEIGHT / CloseUp.ROWS;
+            if (Math.abs(y - cy) > radius) continue;
+            for (int c = 0; c < CloseUp.COLUMNS; c++) {
+                float x = (c + 0.5f) * CloseUp.WIDTH / CloseUp.COLUMNS;
+                float d = (float) Math.hypot(x - cx, y - cy);
+                if (d > radius) continue;
+                int i = r * CloseUp.COLUMNS + c;
+                take[i] = Math.min(view.cells[i], strength * (1 - 0.5f * d / radius));
+                total += take[i];
+            }
+        }
+        if (total <= 0) return 0;
+        float mean = world.dirt(panel);
+        float removed = (float) (total / view.cells.length);
+        boolean done = mean - removed <= DONE_SHARE * type.hardness;
+        if (done) removed = mean;
+        float share = removed / mean; // so viel geht auch von den mitgeputzten Panels ab
+        float units = removed;
+        for (int h : view.helpers) units += world.dirt(h) * share;
+        float liters = units * litersPerDirt(equipped);
+        float scale = 1;
+        if (liters > water) { // Rest im Tank reicht nur für einen Teil
+            scale = water / liters;
+            liters = water;
+            done = false;
+            removed = (float) (total / view.cells.length) * scale;
+            share = removed / mean;
+        }
+        water = Math.max(0, water - liters);
+        for (int i = 0; i < take.length; i++) view.cells[i] = done ? 0 : view.cells[i] - take[i] * scale;
+        for (int h : view.helpers) {
+            if (world.dirt(h) <= 0) continue;
+            clean(h, done ? Float.MAX_VALUE : world.dirt(h) * share);
+            listener.stringChanged(world.stringOf(h));
+        }
+        clean(panel, done ? Float.MAX_VALUE : removed);
+        listener.stringChanged(world.stringOf(panel));
+        if (world.dirt(panel) <= 0) masks.remove(panel);
+        return removed;
+    }
+
+    /**
+     * Am Hydranten auffüllen. Wasser kostet Geld; wer keines hat, bekommt eine Notfüllung.
+     * @return bezahlter Betrag
+     */
+    public double refill(float dt) {
+        float capacity = tankCapacity();
+        float want = Math.max(0, Math.min(capacity - water, capacity * dt / refillSeconds()));
+        float paid = (float) Math.min(want, money / WATER_PRICE);
+        float free = Math.max(0, Math.min(want - paid, capacity * EMERGENCY_FILL - water - paid));
+        double price = paid * WATER_PRICE;
+        money = Math.max(0, money - price);
+        water = Math.min(capacity, water + paid + free);
+        return price;
     }
 
     public void cleanString(int string) {
@@ -234,7 +365,7 @@ public final class Game {
     private void clean(int panel, float amount) {
         if (!world.scrub(panel, amount)) return;
         int string = world.stringOf(panel);
-        double reward = world.type(panel).hardness * value();
+        double reward = world.type(panel).hardness * REWARD * value();
         money += string == pigeonString ? reward * PIGEON_REWARD : reward;
         listener.panelCleaned(panel);
         if (!world.stringClean(string)) return;
@@ -280,9 +411,15 @@ public final class Game {
                 d.wait = 1f;
                 return;
             }
+            // Am näheren Ende anfangen.
+            int first = d.string * World.STRING_LENGTH, last = first + World.STRING_LENGTH - 1;
+            d.backwards = Math.hypot(world.x(last) - d.x, world.z(last) - d.z)
+                    < Math.hypot(world.x(first) - d.x, world.z(first) - d.z);
         }
-        int panel = d.string * World.STRING_LENGTH;
-        while (world.dirt(panel) <= 0) panel++;
+        int first = d.string * World.STRING_LENGTH, last = first + World.STRING_LENGTH - 1;
+        int direction = d.backwards ? -1 : 1;
+        int panel = d.backwards ? last : first;
+        while (world.dirt(panel) <= 0) panel += direction;
         float dx = world.x(panel) - d.x, dz = world.z(panel) - d.z;
         float distance = (float) Math.hypot(dx, dz), step = droneSpeed() * dt;
         if (distance > step) {
@@ -297,12 +434,19 @@ public final class Game {
         float amount = dronePower() * dt;
         // Der Sprühbalken nimmt die nächsten schmutzigen Panels des Strangs gleich mit.
         int left = droneWidth();
-        for (int i = panel; i < (string + 1) * World.STRING_LENGTH && left > 0; i++) {
+        for (int i = panel; i >= first && i <= last && left > 0; i += direction) {
             if (world.dirt(i) <= 0) continue;
             clean(i, amount);
             left--;
         }
         listener.stringChanged(string);
+    }
+
+    /** Entfernung bis zum näheren Ende eines Strangs. */
+    private float toNearerEnd(float x, float z, int string) {
+        int first = string * World.STRING_LENGTH, last = first + World.STRING_LENGTH - 1;
+        return (float) Math.min(Math.hypot(world.x(first) - x, world.z(first) - z),
+                Math.hypot(world.x(last) - x, world.z(last) - z));
     }
 
     /** Nächster schmutzige Strang, den noch keine andere Drohne anfliegt, oder -1. */
@@ -311,26 +455,26 @@ public final class Game {
         int c0 = Math.max(0, Math.min(columns - 1,
                 Math.round((x + columns * World.STRING_PITCH / 2f) / World.STRING_PITCH - 0.4f)));
         int r0 = Math.max(0, Math.min(rows - 1, Math.round((z + rows * World.ROW_PITCH / 2f) / World.ROW_PITCH)));
+        int best = -1;
+        float bestDistance = Float.MAX_VALUE;
         // In wachsenden Kästen suchen; Reihen liegen dichter als Spalten.
         for (int ring = 0; ring <= Math.max(columns, rows); ring++) {
-            int best = -1;
-            float bestDistance = Float.MAX_VALUE;
             for (int r = Math.max(0, r0 - ring * 3); r <= Math.min(rows - 1, r0 + ring * 3); r++) {
                 for (int c = Math.max(0, c0 - ring); c <= Math.min(columns - 1, c0 + ring); c++) {
                     if (ring > 0 && Math.abs(r - r0) <= (ring - 1) * 3 && Math.abs(c - c0) < ring) continue;
                     int string = r * columns + c;
                     if (string >= world.stringCount() || world.stringClean(string) || claimed(string)) continue;
-                    int first = string * World.STRING_LENGTH;
-                    float distance = (float) Math.hypot(world.x(first) - x, world.z(first) - z);
+                    float distance = toNearerEnd(x, z, string);
                     if (distance < bestDistance) {
                         bestDistance = distance;
                         best = string;
                     }
                 }
             }
-            if (best >= 0) return best;
+            // Erst aufhören, wenn außerhalb des Kastens nichts Näheres mehr liegen kann.
+            if (best >= 0 && bestDistance <= ring * 3 * World.ROW_PITCH) break;
         }
-        return -1;
+        return best;
     }
 
     private boolean claimed(int string) {

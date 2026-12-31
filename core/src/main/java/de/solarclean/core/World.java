@@ -20,7 +20,6 @@ public final class World {
     public static final float GLASS_HEIGHT = 1.165f;
     public static final float GLASS_SLOPE = 0.57735f; // 30 Grad
     public static final float GLASS_HALF_DEPTH = 0.823f;
-    public static final float GLASS_HALF_WIDTH = 0.6f;
 
     /** Wird für jedes Panel im Umkreis aufgerufen. */
     public interface PanelVisitor {
@@ -109,6 +108,27 @@ public final class World {
         dirtyInString[stringOf(panel)] += isClean ? -1 : 1;
     }
 
+    /** Abstand des Zauns zu den äußersten Panels. */
+    private static final float FENCE_MARGIN = 5f;
+
+    public float fenceMinX() { return -columns * STRING_PITCH / 2f - FENCE_MARGIN; }
+    public float fenceMaxX() {
+        float lastString = columns * STRING_PITCH / 2f - STRING_PITCH;
+        return lastString + (STRING_LENGTH - 1) * PANEL_PITCH + FENCE_MARGIN;
+    }
+    public float fenceMinZ() { return -rows * ROW_PITCH / 2f - FENCE_MARGIN; }
+    public float fenceMaxZ() { return rows * ROW_PITCH / 2f - ROW_PITCH + FENCE_MARGIN; }
+
+    /**
+     * Läuft man fast parallel zu den Reihen (bis etwa 22 Grad), dann genau parallel: Sonst treibt eine
+     * leicht gedrehte Kamera beim Seitwärtslaufen ständig in die nächste Reihe.
+     * @return Bewegung als {dx, dz}
+     */
+    public static float[] alongRows(float dx, float dz) {
+        if (Math.abs(dz) >= Math.abs(dx) * 0.4f) return new float[] {dx, dz};
+        return new float[] {Math.copySign((float) Math.hypot(dx, dz), dx), 0};
+    }
+
     /** Mitte des Wegs zwischen zwei Panelreihen, der z am nächsten liegt. */
     public float laneZ(float z) {
         float first = -rows * ROW_PITCH / 2f + ROW_PITCH / 2f;
@@ -171,28 +191,6 @@ public final class World {
         }
     }
 
-    /** Alle Panels, deren Fläche der Kreis berührt. Die Entfernung ist die bis zum Panelrand (0 = darüber). */
-    public void forEachTouching(float px, float pz, float radius, PanelVisitor visitor) {
-        float left = columns * STRING_PITCH / 2f, top = rows * ROW_PITCH / 2f;
-        float reachZ = radius + GLASS_HALF_DEPTH, reachX = radius + GLASS_HALF_WIDTH;
-        int r0 = Math.max(0, (int) Math.ceil((pz - reachZ + top) / ROW_PITCH));
-        int r1 = Math.min(rows - 1, (int) Math.floor((pz + reachZ + top) / ROW_PITCH));
-        int c0 = Math.max(0, (int) Math.floor((px - reachX + left) / STRING_PITCH));
-        int c1 = Math.min(columns - 1, (int) Math.floor((px + reachX + left) / STRING_PITCH));
-        for (int r = r0; r <= r1; r++) {
-            for (int c = c0; c <= c1; c++) {
-                int string = r * columns + c;
-                if (string >= stringCount()) continue;
-                for (int i = string * STRING_LENGTH; i < (string + 1) * STRING_LENGTH; i++) {
-                    float dx = Math.max(0, Math.abs(x(i) - px) - GLASS_HALF_WIDTH);
-                    float dz = Math.max(0, Math.abs(z(i) - pz) - GLASS_HALF_DEPTH);
-                    float dist = (float) Math.hypot(dx, dz);
-                    if (dist <= radius) visitor.visit(i, dist);
-                }
-            }
-        }
-    }
-
     /** Panel, das im Grundriss unter diesem Punkt liegt (Spalte zwischen Nachbarn zählt mit), oder -1. */
     public int panelAt(float px, float pz) {
         float left = columns * STRING_PITCH / 2f, top = rows * ROW_PITCH / 2f;
@@ -203,12 +201,6 @@ public final class World {
         int k = Math.round((px + left - column * STRING_PITCH) / PANEL_PITCH);
         if (k < 0 || k >= STRING_LENGTH) return -1;
         return (row * columns + column) * STRING_LENGTH + k;
-    }
-
-    /** Höhe der sichtbaren Oberfläche: Panelglas oder Boden. */
-    public float surfaceHeight(float px, float pz) {
-        int panel = panelAt(px, pz);
-        return panel < 0 ? 0 : GLASS_HEIGHT - (pz - z(panel)) * GLASS_SLOPE;
     }
 
     /**

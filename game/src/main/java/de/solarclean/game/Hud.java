@@ -38,7 +38,7 @@ final class Hud implements Disposable {
     private final SpriteBatch batch = new SpriteBatch();
     private final BitmapFont[] fonts = new BitmapFont[Size.values().length];
     private final GlyphLayout layout = new GlyphLayout();
-    private final Texture white;
+    private final Texture white, ring;
     private final List<Item> items = new ArrayList<>();
     private final List<Button> buttons = new ArrayList<>();
     private float scale, mouseX, mouseY;
@@ -50,6 +50,19 @@ final class Hud implements Disposable {
         pixel.fill();
         white = new Texture(pixel);
         pixel.dispose();
+        Pixmap circle = new Pixmap(256, 256, Pixmap.Format.RGBA8888);
+        circle.setBlending(Pixmap.Blending.None);
+        for (int y = 0; y < 256; y++) {
+            for (int x = 0; x < 256; x++) {
+                float d = (float) Math.hypot(x - 127.5f, y - 127.5f);
+                float edge = Math.max(0, Math.min(1, 7 - Math.abs(d - 119)));
+                float alpha = d < 119 ? Math.max(edge, 0.14f) : edge;
+                circle.drawPixel(x, y, 0xffffff00 | (int) (alpha * 255));
+            }
+        }
+        ring = new Texture(circle);
+        ring.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+        circle.dispose();
         resize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
     }
 
@@ -83,11 +96,18 @@ final class Hud implements Disposable {
     float toX(int screenX) { return screenX / scale; }
     float toY(int screenY) { return (Gdx.graphics.getHeight() - screenY) / scale; }
 
-    void begin() {
+    /** @param pointer false: Mauszeiger ist gefangen, nichts hervorheben */
+    void begin(boolean pointer) {
         items.clear();
         buttons.clear();
-        mouseX = toX(Gdx.input.getX());
-        mouseY = toY(Gdx.input.getY());
+        mouseX = pointer ? toX(Gdx.input.getX()) : -1e6f;
+        mouseY = pointer ? toY(Gdx.input.getY()) : -1e6f;
+    }
+
+    /** Ring mit leicht gefüllter Mitte (Pinsel im Großformat). */
+    void circle(float cx, float cy, float radius, Color color) {
+        float half = radius * 128 / 122f;
+        items.add(new Item(ring, cx - half, cy - half, half * 2, half * 2, color, null, null, 0, 0));
     }
 
     void box(float x, float y, float w, float h, Color color) {
@@ -196,6 +216,7 @@ final class Hud implements Disposable {
     public void dispose() {
         batch.dispose();
         white.dispose();
+        ring.dispose();
         for (BitmapFont font : fonts) font.dispose();
     }
 }

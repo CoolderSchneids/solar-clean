@@ -286,6 +286,32 @@ final class Meshes {
                 .build();
     }
 
+    /** Holzzaun rund um den Park: Pfosten alle drei Meter und zwei Latten je Seite. */
+    static Mesh fence(float minX, float maxX, float minZ, float maxZ) {
+        Color post = new Color(0.42f, 0.27f, 0.14f, 1), rail = new Color(0.62f, 0.43f, 0.22f, 1);
+        Boxes b = new Boxes();
+        float width = maxX - minX, depth = maxZ - minZ;
+        int across = Math.max(1, Math.round(width / 3)), down = Math.max(1, Math.round(depth / 3));
+        for (int i = 0; i <= across; i++) {
+            float x = minX + width * i / across;
+            b.box(x, 0.75f, minZ, 0.18f, 1.5f, 0.18f, post);
+            b.box(x, 0.75f, maxZ, 0.18f, 1.5f, 0.18f, post);
+        }
+        for (int i = 1; i < down; i++) {
+            float z = minZ + depth * i / down;
+            b.box(minX, 0.75f, z, 0.18f, 1.5f, 0.18f, post);
+            b.box(maxX, 0.75f, z, 0.18f, 1.5f, 0.18f, post);
+        }
+        float middleX = (minX + maxX) / 2, middleZ = (minZ + maxZ) / 2;
+        for (float y : new float[] {0.65f, 1.2f}) {
+            b.box(middleX, y, minZ, width, 0.13f, 0.07f, rail);
+            b.box(middleX, y, maxZ, width, 0.13f, 0.07f, rail);
+            b.box(minX, y, middleZ, 0.07f, 0.13f, depth, rail);
+            b.box(maxX, y, middleZ, 0.07f, 0.13f, depth, rail);
+        }
+        return b.build();
+    }
+
     static Mesh ground(float half) {
         return new Boxes().box(0, -0.55f, 0, half * 2, 1f, half * 2, Color.WHITE).build();
     }

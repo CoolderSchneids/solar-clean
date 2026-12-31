@@ -1,44 +1,78 @@
 package de.solarclean.core;
 
 /**
- * Spielt die erste Stunde automatisch: nächstes schmutziges Panel ansteuern, sprühen,
- * am nächsten Hydranten tanken, immer das billigste Upgrade kaufen.
+ * Spielt die erste Stunde automatisch: nächstes schmutziges Panel anlaufen, öffnen, immer die
+ * schmutzigste Stelle schrubben, am nächsten Hydranten tanken, das billigste Upgrade kaufen.
  */
 final class BalanceBot {
+    /** Zeit zum Anklicken eines Panels und zum Zurückschalten. */
+    private static final float SELECT_SECONDS = 1.8f;
+    /** Ein Mensch trifft nicht immer die schmutzigste Stelle. */
+    private static final float SKILL = 0.6f;
+
     double firstBuy = -1;
     final double[] toolAt = new double[Tool.values().length];
     final int[] cleanedEvery10Min = new int[6];
 
+    static void scrubWorst(Game g, CloseUp view, float dt) {
+        int column = 0, row = 0;
+        float worst = 0;
+        for (int r = 0; r < CloseUp.ROWS; r++) {
+            for (int c = 0; c < CloseUp.COLUMNS; c++) {
+                if (view.cell(c, r) > worst) {
+                    worst = view.cell(c, r);
+                    column = c;
+                    row = r;
+                }
+            }
+        }
+        g.scrub(view, (column + 0.5f) / CloseUp.COLUMNS, (row + 0.5f) / CloseUp.ROWS, dt);
+    }
+
     static BalanceBot run(WorldSize size, long seed) {
         BalanceBot bot = new BalanceBot();
         Game g = new Game(size, seed);
-        float x = 0, z = 0, dt = 0.1f;
+        float x = 0, z = 0, dt = 0.1f, pause = 0;
         int target = -1;
+        CloseUp view = null;
         boolean refilling = false;
         for (int step = 0; step < 36_000; step++) {
             double time = step * (double) dt;
-            if (g.water() <= 0) refilling = true;
-            if (g.water() >= g.tankCapacity()) refilling = false;
-            float tx, tz, reach;
-            if (refilling) {
-                tx = g.hydrantX(x);
-                tz = g.hydrantZ(z);
-                reach = Game.HYDRANT_RADIUS * 0.9f;
-            } else {
-                if (target < 0 || g.world().dirt(target) <= 0) target = g.world().nearestDirty(x, z);
-                tx = g.world().x(target);
-                tz = g.world().z(target);
-                reach = g.reach();
+            if (g.water() <= 0) {
+                refilling = true;
+                view = null;
             }
-            float distance = (float) Math.hypot(tx - x, tz - z);
-            if (distance > reach) {
-                float move = Math.min(g.speed() * dt, distance - reach * 0.95f);
-                x += (tx - x) / distance * move;
-                z += (tz - z) / distance * move;
-            } else if (refilling) {
-                g.refill(dt);
+            if (refilling && (g.water() >= g.tankCapacity()
+                    || (g.money() <= 0 && g.water() >= g.tankCapacity() * Game.EMERGENCY_FILL - 0.01f))) {
+                refilling = false;
+            }
+            if (view != null && g.world().dirt(view.panel()) <= 0) view = null;
+            if (refilling) {
+                float tx = g.hydrantX(x), tz = g.hydrantZ(z);
+                float distance = (float) Math.hypot(tx - x, tz - z);
+                if (distance > Game.HYDRANT_RADIUS * 0.9f) {
+                    float move = Math.min(g.speed() * dt, distance);
+                    x += (tx - x) / distance * move;
+                    z += (tz - z) / distance * move;
+                } else {
+                    g.refill(dt);
+                }
+            } else if (view != null) {
+                scrubWorst(g, view, dt * SKILL);
             } else {
-                g.spray(tx, tz, dt);
+                if (target < 0 || g.world().dirt(target) <= 0) {
+                    target = g.world().nearestDirty(x, z);
+                    pause = SELECT_SECONDS;
+                }
+                float tx = g.world().x(target), tz = g.world().z(target);
+                float distance = (float) Math.hypot(tx - x, tz - z);
+                if (distance > Game.SELECT_REACH) {
+                    float move = Math.min(g.speed() * dt, distance);
+                    x += (tx - x) / distance * move;
+                    z += (tz - z) / distance * move;
+                } else if ((pause -= dt) <= 0) {
+                    view = g.open(target);
+                }
             }
             g.update(dt);
             bot.shop(g, time);

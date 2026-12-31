@@ -88,38 +88,131 @@ public final class CoreTests {
             w.forEachInRadius(1e6f, -1e6f, 5, (i, d) -> n[0]++);
             check(n[0] == 0, "nothing");
         });
-        test("spraying cleans a panel, costs water and earns money", () -> {
+        test("scrubbing a panel cleans it, costs water and earns money", () -> {
             Game g = new Game(WorldSize.SMALL, 1);
             int p = g.world().nearestDirty(0, 0);
+            CloseUp view = g.open(p);
+            check(view != null && view.helperCount() == 0, "bottle: one panel");
+            check(Math.abs(view.mean() - g.world().dirt(p)) < 1e-3, "spots match the panel");
             float water = g.water();
-            for (int i = 0; i < 600 && g.world().dirt(p) > 0; i++) g.spray(g.world().x(p), g.world().z(p), 1 / 60f);
+            float seconds = scrubClean(g, view);
             check(g.world().dirt(p) == 0, "clean");
             check(g.water() < water, "water used");
             check(g.money() > 0, "earned");
+            check(seconds > 4 && seconds < 20, "manual work, seconds=" + seconds);
+            check(g.open(p) == null, "nothing left to open");
         });
-        test("first panel takes a few seconds, not instant", () -> {
+        test("water is only used when dirt actually comes off", () -> {
             Game g = new Game(WorldSize.SMALL, 1);
+            CloseUp view = g.open(g.world().nearestDirty(0, 0));
+            for (int i = 0; i < 600 && spot(view, 0.5f, 0.5f) > 0; i++) g.scrub(view, 0.5f, 0.5f, 1 / 60f);
+            check(spot(view, 0.5f, 0.5f) == 0, "spot clean");
+            float water = g.water();
+            for (int i = 0; i < 600; i++) g.scrub(view, 0.5f, 0.5f, 1 / 60f);
+            float after = g.water();
+            g.scrub(view, 0.5f, 0.5f, 1f);
+            check(g.water() == after && water - after < 0.2f, "clean spot costs nothing " + (water - after));
+            g.scrub(view, -3f, -3f, 1f);
+            check(g.water() == after, "beside the panel costs nothing");
+        });
+        test("empty tank cleans nothing; refilling costs money", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            g.water = 0;
+            g.addMoney(100);
             int p = g.world().nearestDirty(0, 0);
-            float t = 0;
-            while (g.cleanedPanels() == 0 && t < 30) { g.spray(g.world().x(p), g.world().z(p), 1 / 60f); t += 1 / 60f; }
-            check(t > 1f && t < 8f, "seconds=" + t);
+            CloseUp view = g.open(p);
+            check(g.scrub(view, 0.5f, 0.5f, 1f) == 0, "dry");
+            double paid = g.refill(100f);
+            check(g.water() == g.tankCapacity(), "full");
+            check(Math.abs(paid - g.tankCapacity() * Game.WATER_PRICE) < 1e-4, "price " + paid);
+            check(Math.abs(g.money() - (100 - paid)) < 1e-6, "charged");
         });
-        test("huge time step never drains below zero", () -> {
+        test("no deadlock: without money the hydrant still gives an emergency ration", () -> {
             Game g = new Game(WorldSize.SMALL, 1);
-            g.spray(0, 0, 10_000f);
-            g.update(10_000f);
-            check(g.water() >= 0, "water " + g.water());
+            g.water = 0;
+            g.refill(100f);
+            check(Math.abs(g.water() - g.tankCapacity() * Game.EMERGENCY_FILL) < 1e-4, "ration " + g.water());
+            g.refill(100f);
+            check(Math.abs(g.water() - g.tankCapacity() * Game.EMERGENCY_FILL) < 1e-4, "only once full");
+            check(g.money() == 0, "free");
+            CloseUp view = g.open(g.world().nearestDirty(0, 0));
+            scrubClean(g, view);
+            check(g.cleanedPanels() >= 1, "one dust panel is possible with the ration");
         });
-        test("empty tank cleans nothing, well refills", () -> {
+        test("little water left does only part of the work", () -> {
             Game g = new Game(WorldSize.SMALL, 1);
-            g.spray(-500, -500, 10_000f);
-            check(g.water() == 0, "empty");
+            g.water = 0.05f;
             int p = g.world().nearestDirty(0, 0);
             float before = g.world().dirt(p);
-            g.spray(g.world().x(p), g.world().z(p), 1f);
-            check(g.world().dirt(p) == before, "dry");
-            g.refill(100f);
-            check(g.water() == g.tankCapacity(), "full");
+            CloseUp view = g.open(p);
+            g.scrub(view, 0.5f, 0.5f, 1f);
+            check(g.water() == 0, "used up");
+            float removed = before - g.world().dirt(p);
+            check(removed > 0 && removed * g.litersPerDirt(Tool.SPRAY_BOTTLE) <= 0.0501f, "only for that water " + removed);
+        });
+        test("better tools clean neighbouring panels along", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            g.addMoney(1e9);
+            check(g.buy(Upgrade.CAN_UNLOCK) && g.panelsAtOnce() == 2, "can does two");
+            check(g.buy(Upgrade.CAN_RACK) && g.panelsAtOnce() == 3, "rack adds one");
+            CloseUp view = g.open(g.world().nearestDirty(0, 0));
+            check(view.helperCount() == 2, "helpers " + view.helperCount());
+            scrubClean(g, view);
+            check(g.cleanedPanels() == 3, "all three " + g.cleanedPanels());
+        });
+        test("the open panel follows what drones removed", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            int p = g.world().nearestDirty(0, 0);
+            CloseUp view = g.open(p);
+            g.world().setDirt(p, g.world().dirt(p) / 2);
+            g.scrub(view, 0.5f, 0.5f, 1 / 60f);
+            check(Math.abs(view.mean() - g.world().dirt(p)) < 1e-3, "in step");
+        });
+        test("a drone starts at the nearer end of the nearest string", () -> {
+            Game g = new Game(WorldSize.SMALL, 1);
+            g.setLevel(Upgrade.DRONE, 1);
+            World w = g.world();
+            int string = 10 * w.columns() + 5;
+            int first = string * World.STRING_LENGTH, last = first + World.STRING_LENGTH - 1;
+            for (int s = 0; s < w.stringCount(); s++) if (s != string) g.cleanString(s);
+            g.waves.clear(); // sonst putzen die Kettenreaktionen der Nachbarn mit
+            g.update(0.01f);
+            Game.Drone d = g.drones().get(0);
+            d.x = w.x(last) + 3;
+            d.z = w.z(last);
+            d.string = -1;
+            d.wait = 0;
+            float[] before = new float[World.STRING_LENGTH];
+            for (int k = 0; k < before.length; k++) before[k] = w.dirt(first + k);
+            for (int i = 0; i < 30; i++) g.update(1 / 30f);
+            check(w.dirt(last) < before[World.STRING_LENGTH - 1], "right end first");
+            check(w.dirt(first) == before[0], "left end untouched");
+        });
+        test("a fence surrounds the park and hydrants stay inside", () -> {
+            for (WorldSize size : WorldSize.values()) {
+                Game g = new Game(size, 1);
+                World w = g.world();
+                for (int p = 0; p < w.panelCount(); p += 97) {
+                    check(w.x(p) > w.fenceMinX() + 2 && w.x(p) < w.fenceMaxX() - 2, "x inside");
+                    check(w.z(p) > w.fenceMinZ() + 2 && w.z(p) < w.fenceMaxZ() - 2, "z inside");
+                }
+                for (float x : new float[] {w.fenceMinX(), 0, w.fenceMaxX()}) {
+                    for (float z : new float[] {w.fenceMinZ(), 0, w.fenceMaxZ()}) {
+                        float hx = g.hydrantX(x), hz = g.hydrantZ(z);
+                        check(hx > w.fenceMinX() && hx < w.fenceMaxX(), size + " hydrant x " + hx);
+                        check(hz > w.fenceMinZ() && hz + 0.75f < w.fenceMaxZ(), size + " hydrant z " + hz);
+                        check(!w.blocked(hx, hz, 0.3f), "reachable");
+                    }
+                }
+            }
+        });
+        test("walking sideways with a slightly turned camera follows the row", () -> {
+            float[] slight = World.alongRows(1f, 0.3f);
+            check(slight[1] == 0 && Math.abs(slight[0] - Math.hypot(1, 0.3)) < 1e-5, "straight");
+            float[] left = World.alongRows(-1f, -0.2f);
+            check(left[0] < 0 && left[1] == 0, "other direction");
+            float[] diagonal = World.alongRows(1f, 1f);
+            check(diagonal[0] == 1 && diagonal[1] == 1, "diagonal stays");
         });
         test("completed string pays bonus once and starts a wave", () -> {
             Game g = new Game(WorldSize.SMALL, 1);
@@ -175,17 +268,6 @@ public final class CoreTests {
             for (int i = 1; i < tools.length; i++) {
                 check(tools[i].power >= 2 * tools[i - 1].power && tools[i].radius > tools[i - 1].radius, "" + tools[i]);
             }
-        });
-        test("what the circle touches gets cleaned, even off centre", () -> {
-            Game g = new Game(WorldSize.SMALL, 1);
-            World w = g.world();
-            int p = 5;
-            float before = w.dirt(p);
-            g.spray(w.x(p), w.z(p) + World.GLASS_HALF_DEPTH + 0.4f, 0.5f); // nur der Kreisrand liegt auf dem Panel
-            check(w.dirt(p) < before, "edge counts");
-            float other = w.dirt(p);
-            g.spray(w.x(p), w.z(p) + World.GLASS_HALF_DEPTH + 0.7f, 0.5f);
-            check(w.dirt(p) == other, "outside the circle");
         });
         test("aiming ray hits the tilted glass, not a plane below it", () -> {
             World w = World.generate(WorldSize.SMALL, 1);
@@ -315,11 +397,25 @@ public final class CoreTests {
             check(bot.toolAt[2] > 0 && hose >= 10 && hose <= 30, "hose " + hose);
             check(bot.toolAt[3] > 0 && washer >= 30 && washer <= 55, "washer " + washer);
             int[] c = bot.cleanedEvery10Min;
-            check(c[5] >= 2_000 && c[5] <= 25_000, "after 60 min " + c[5]);
+            check(c[5] >= 2_000 && c[5] <= 30_000, "after 60 min " + c[5]);
             check(c[5] - c[4] >= 4 * c[0], "speeds up " + c[0] + " vs " + (c[5] - c[4]));
         });
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
+    }
+
+    private static float spot(CloseUp view, float u, float v) {
+        return view.cell((int) (u * CloseUp.COLUMNS), (int) (v * CloseUp.ROWS));
+    }
+
+    /** Schrubbt immer die schmutzigste Stelle, bis das Panel fertig ist. @return gebrauchte Sekunden */
+    private static float scrubClean(Game g, CloseUp view) {
+        float t = 0;
+        while (g.world().dirt(view.panel()) > 0 && g.water() > 0 && t < 120) {
+            BalanceBot.scrubWorst(g, view, 1 / 30f);
+            t += 1 / 30f;
+        }
+        return t;
     }
 
     private static byte[] save(Game g) {
